@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_NOTIF_PERM = 501;
     private static final int REQ_AUDIO_PERM = 502;
+    private static final int REQ_PICK_FOLDER = 503;
 
     private AppConfig cfg;
     private ThemePalette theme;
@@ -965,7 +966,58 @@ public class MainActivity extends Activity {
         contentContainer.addView(alertCard);
         spacer(contentContainer, 14);
 
-        // 4. NOTES EXPORT & TRASH
+        // 4. STORAGE LOCATION (Custom Save Path for Notes & Recordings)
+        LinearLayout locCard = glassCard(24, true);
+        locCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        locCard.addView(text("Storage Location", 15.5f, theme.textPrimary, true));
+        spacer(locCard, 3);
+        locCard.addView(text("Mirror notes (notes_v1.json, HourFlow_Notes.md) and voice recordings (audio/*.m4a) to any folder on your phone.", 11.5f, theme.textSecondary, false));
+        spacer(locCard, 9);
+
+        LinearLayout pathBox = col();
+        pathBox.setBackground(GlassViews.tintedPill(this, theme.accent, 14, theme.isLight ? 22 : 28, 72));
+        pathBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        pathBox.addView(text(cfg.hasCustomStorage() ? "ACTIVE SAVE FOLDER" : "DEFAULT LOCATION", 9.5f, theme.textMuted, true));
+        spacer(pathBox, 2);
+        pathBox.addView(text(cfg.storageSummaryLabel(), 12.5f, theme.textPrimary, true));
+        if (cfg.hasCustomStorage() && cfg.storageLastSyncMs > 0L) {
+            String syncedAt = new SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(new Date(cfg.storageLastSyncMs));
+            pathBox.addView(text("Last synced: " + syncedAt, 10.5f, theme.success, false));
+        }
+        locCard.addView(pathBox);
+        spacer(locCard, 9);
+
+        LinearLayout pickRow = row();
+        pickRow.addView(actionChip("Choose Folder", theme.accent, this::launchFolderPicker), weightLp(1.1f, 0, 4));
+        pickRow.addView(actionChip("Enter Path", theme.accentSecondary, this::showManualPathDialog), weightLp(1f, 4, 0));
+        locCard.addView(pickRow);
+
+        if (cfg.hasCustomStorage()) {
+            spacer(locCard, 7);
+            LinearLayout syncRow = row();
+            syncRow.addView(actionChip("↻ Sync Now", theme.success, () -> {
+                toast("Syncing notes & recordings…");
+                StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
+                    cfg = AppConfig.load(MainActivity.this);
+                    toast(msg);
+                    if (activeTab == 2) renderActiveTab();
+                }));
+            }), weightLp(1f, 0, 4));
+            syncRow.addView(actionChip("Reset Default", theme.textMuted, () -> {
+                cfg.storageTreeUri = "";
+                cfg.storageCustomPath = "";
+                cfg.storageDisplayPath = "";
+                cfg.storageLastSyncMs = 0L;
+                cfg.save(this);
+                renderActiveTab();
+                toast("Switched back to app-private storage");
+            }), weightLp(1f, 4, 0));
+            locCard.addView(syncRow);
+        }
+        contentContainer.addView(locCard);
+        spacer(contentContainer, 14);
+
+        // 5. NOTES EXPORT & TRASH
         LinearLayout dataCard = glassCard(24, true);
         dataCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         dataCard.addView(text("Notes Export & Trash", 15.5f, theme.textPrimary, true));
@@ -980,7 +1032,7 @@ public class MainActivity extends Activity {
         contentContainer.addView(dataCard);
         spacer(contentContainer, 14);
 
-        // 5. GLASSMORPHISM THEMES
+        // 6. GLASSMORPHISM THEMES
         LinearLayout themeCard = glassCard(24, true);
         themeCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         themeCard.addView(text("Glassmorphism Themes", 15.5f, theme.textPrimary, true));
@@ -1009,7 +1061,7 @@ public class MainActivity extends Activity {
         contentContainer.addView(themeCard);
         spacer(contentContainer, 14);
 
-        // 6. WIDGET & PERMISSIONS
+        // 7. WIDGET & PERMISSIONS
         LinearLayout sysCard = glassCard(24, true);
         sysCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         sysCard.addView(text("Widget & Permissions", 15.5f, theme.textPrimary, true));
@@ -1026,12 +1078,97 @@ public class MainActivity extends Activity {
         contentContainer.addView(sysCard);
         spacer(contentContainer, 12);
 
-        TextView foot = text("HourFlow v3.0.0 • Time Reminders, Voice Notes & Tasks", 11f, theme.textMuted, false);
+        TextView foot = text("HourFlow v3.1.0 • Time Reminders, Voice Notes & Tasks", 11f, theme.textMuted, false);
         foot.setGravity(Gravity.CENTER);
         contentContainer.addView(foot);
     }
 
     // ==================== DIALOGS & HELPERS ====================
+
+    private void launchFolderPicker() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            startActivityForResult(i, REQ_PICK_FOLDER);
+        } catch (Throwable e) {
+            toast("Folder picker unavailable on this device");
+        }
+    }
+
+    private void showManualPathDialog() {
+        final EditText input = new EditText(this);
+        String hintPath = !cfg.storageCustomPath.isEmpty()
+                ? cfg.storageCustomPath
+                : "/storage/emulated/0/Documents/HourFlow";
+        input.setText(hintPath);
+        input.setHint("/storage/emulated/0/Documents/HourFlow");
+        input.setPadding(dp(18), dp(14), dp(18), dp(14));
+        new AlertDialog.Builder(this)
+                .setTitle("Custom Save Path")
+                .setMessage("Enter a folder path. On Android 10+, Scoped Storage usually requires selecting the folder once via 'Choose Folder'.")
+                .setView(input)
+                .setPositiveButton("Use Path", (d, w) -> {
+                    String raw = input.getText().toString().trim();
+                    if (raw.isEmpty()) {
+                        toast("Enter a valid path");
+                        return;
+                    }
+                    if (StorageMirror.testWritableDirectory(raw)) {
+                        cfg.storageTreeUri = "";
+                        cfg.storageCustomPath = raw;
+                        cfg.storageDisplayPath = raw;
+                        cfg.save(this);
+                        toast("Folder saved — syncing notes…");
+                        StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
+                            cfg = AppConfig.load(MainActivity.this);
+                            toast(msg);
+                            if (activeTab == 2) renderActiveTab();
+                        }));
+                        renderActiveTab();
+                    } else {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Folder Access Required")
+                                .setMessage("Android restricts direct writes to:\n" + raw + "\n\nTap 'Choose Folder' to grant persistent access through Android's folder picker.")
+                                .setPositiveButton("Choose Folder", (dd, ww) -> launchFolderPicker())
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    }
+                })
+                .setNeutralButton("Choose Folder", (d, w) -> launchFolderPicker())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri treeUri = data.getData();
+            try {
+                int takeFlags = data.getFlags()
+                        & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if (takeFlags == 0) {
+                    takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                }
+                getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
+            } catch (Throwable ignored) {}
+
+            cfg.storageTreeUri = treeUri.toString();
+            cfg.storageCustomPath = "";
+            cfg.storageDisplayPath = StorageMirror.readablePathFromTreeUri(treeUri);
+            cfg.save(this);
+            toast("Folder set! Syncing existing notes & audio…");
+            StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
+                cfg = AppConfig.load(MainActivity.this);
+                toast(msg);
+                if (activeTab == 2) renderActiveTab();
+            }));
+            if (activeTab == 2) renderActiveTab();
+        }
+    }
 
     private void showTrashDialog() {
         List<NoteItem> all = NoteStore.loadAll(this);

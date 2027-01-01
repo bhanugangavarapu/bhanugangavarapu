@@ -1,10 +1,10 @@
-# HourFlow v3.0.0
+# HourFlow v3.1.0
 
-A glassmorphic **spoken time reminder, voice note (`.m4a`), and actionable task** app for Android. Pick your frequency, customize what HourFlow says (with `{time}`, `{hour}`, `{day}`, `{task_count}`, and `{top_task}` tokens), and capture meeting notes, real voice recordings, checklists, and follow-up tasks in 2 taps — 100% offline-first.
+A glassmorphic **spoken time reminder, voice note (`.m4a`), and actionable task** app for Android. Pick your frequency, customize what HourFlow says (with `{time}`, `{hour}`, `{day}`, `{task_count}`, and `{top_task}` tokens), capture meeting notes, real voice recordings, checklists, and follow-up tasks in 2 taps, and mirror everything to any folder you choose on your phone.
 
 ## Direct Download
-- **Latest APK (`v3.0.0`, 923 KB):** [HourFlow-v3.0.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v3.0.0.apk)
-- **Release page:** [HourFlow v3.0.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v3.0.0)
+- **Latest APK (`v3.1.0`, 935 KB):** [HourFlow-v3.1.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v3.1.0.apk)
+- **Release page:** [HourFlow v3.1.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v3.1.0)
 
 ## Features
 - **Spoken Time Reminders**

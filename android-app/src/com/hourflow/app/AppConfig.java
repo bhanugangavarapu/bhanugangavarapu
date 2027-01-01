@@ -51,6 +51,12 @@ public class AppConfig {
 
     public String themeId = ThemePalette.AURORA_GLASS.id;
 
+    // Custom storage destination for mirroring notes & .m4a recordings
+    public String storageTreeUri = "";
+    public String storageCustomPath = "";
+    public String storageDisplayPath = "";
+    public long storageLastSyncMs = 0L;
+
     public static AppConfig load(Context ctx) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         AppConfig c = new AppConfig();
@@ -79,7 +85,22 @@ public class AppConfig {
         c.silentPolicy = p.getString("silentPolicy", POLICY_ADAPTIVE);
         c.snoozeMinutes = p.getInt("snoozeMinutes", 10);
         c.themeId = p.getString("themeId", ThemePalette.AURORA_GLASS.id);
+        c.storageTreeUri = p.getString("storageTreeUri", "");
+        c.storageCustomPath = p.getString("storageCustomPath", "");
+        c.storageDisplayPath = p.getString("storageDisplayPath", "");
+        c.storageLastSyncMs = p.getLong("storageLastSyncMs", 0L);
         return c;
+    }
+
+    public boolean hasCustomStorage() {
+        return (storageTreeUri != null && !storageTreeUri.isEmpty())
+                || (storageCustomPath != null && !storageCustomPath.isEmpty());
+    }
+
+    public String storageSummaryLabel() {
+        if (storageDisplayPath != null && !storageDisplayPath.isEmpty()) return storageDisplayPath;
+        if (storageCustomPath != null && !storageCustomPath.isEmpty()) return storageCustomPath;
+        return "App-private storage (default)";
     }
 
     public void save(Context ctx) {
@@ -104,6 +125,10 @@ public class AppConfig {
                 .putString("silentPolicy", silentPolicy)
                 .putInt("snoozeMinutes", snoozeMinutes)
                 .putString("themeId", themeId)
+                .putString("storageTreeUri", storageTreeUri == null ? "" : storageTreeUri)
+                .putString("storageCustomPath", storageCustomPath == null ? "" : storageCustomPath)
+                .putString("storageDisplayPath", storageDisplayPath == null ? "" : storageDisplayPath)
+                .putLong("storageLastSyncMs", storageLastSyncMs)
                 .apply();
     }
 

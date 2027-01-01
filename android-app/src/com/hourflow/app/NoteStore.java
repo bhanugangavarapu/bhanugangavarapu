@@ -106,6 +106,10 @@ public class NoteStore {
             if (!replaced) list.add(0, item);
             saveAll(ctx, list);
         }
+        StorageMirror.syncNotesOnlyAsync(ctx);
+        if (item.hasAudio()) {
+            StorageMirror.syncAudioFileAsync(ctx, item.audioPath);
+        }
     }
 
     public static void softDelete(Context ctx, String id) {
@@ -123,6 +127,7 @@ public class NoteStore {
             }
             saveAll(ctx, list);
         }
+        StorageMirror.syncNotesOnlyAsync(ctx);
     }
 
     public static void restore(Context ctx, String id) {
@@ -138,15 +143,18 @@ public class NoteStore {
             }
             saveAll(ctx, list);
         }
+        StorageMirror.syncNotesOnlyAsync(ctx);
     }
 
     public static void deletePermanently(Context ctx, String id) {
+        String removedAudio = "";
         synchronized (LOCK) {
             List<NoteItem> list = loadAll(ctx);
             List<NoteItem> keep = new ArrayList<>();
             for (NoteItem n : list) {
                 if (n.id.equals(id)) {
                     AlarmScheduler.cancelTaskAlarm(ctx, n.reminderAlarmId);
+                    removedAudio = n.audioPath;
                     deleteAudioIfExists(ctx, n.audioPath);
                 } else {
                     keep.add(n);
@@ -154,15 +162,21 @@ public class NoteStore {
             }
             saveAll(ctx, keep);
         }
+        if (removedAudio != null && !removedAudio.isEmpty()) {
+            StorageMirror.deleteMirroredAudioAsync(ctx, removedAudio);
+        }
+        StorageMirror.syncNotesOnlyAsync(ctx);
     }
 
     public static void emptyTrash(Context ctx) {
+        List<String> removedAudios = new ArrayList<>();
         synchronized (LOCK) {
             List<NoteItem> list = loadAll(ctx);
             List<NoteItem> keep = new ArrayList<>();
             for (NoteItem n : list) {
                 if (n.isDeleted) {
                     AlarmScheduler.cancelTaskAlarm(ctx, n.reminderAlarmId);
+                    if (n.hasAudio()) removedAudios.add(n.audioPath);
                     deleteAudioIfExists(ctx, n.audioPath);
                 } else {
                     keep.add(n);
@@ -170,6 +184,8 @@ public class NoteStore {
             }
             saveAll(ctx, keep);
         }
+        for (String p : removedAudios) StorageMirror.deleteMirroredAudioAsync(ctx, p);
+        StorageMirror.syncNotesOnlyAsync(ctx);
     }
 
     public static void deleteAudioIfExists(Context ctx, String relativePath) {
