@@ -17,6 +17,7 @@ import java.util.Locale;
 
 public class HourFlowWidgetProvider extends AppWidgetProvider {
     public static final String ACTION_WIDGET_TOGGLE_PAUSE = "com.hourflow.app.WIDGET_TOGGLE_PAUSE";
+    public static final String ACTION_WIDGET_SPEAK_NOW = "com.hourflow.app.WIDGET_SPEAK_NOW";
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager mgr, int[] appWidgetIds) {
@@ -28,18 +29,23 @@ public class HourFlowWidgetProvider extends AppWidgetProvider {
     @Override
     public void onReceive(Context ctx, Intent intent) {
         super.onReceive(ctx, intent);
-        if (intent != null && ACTION_WIDGET_TOGGLE_PAUSE.equals(intent.getAction())) {
-            AppConfig cfg = AppConfig.load(ctx);
-            long now = System.currentTimeMillis();
+        if (intent == null || intent.getAction() == null) return;
+        String action = intent.getAction();
+        AppConfig cfg = AppConfig.load(ctx);
+        long now = System.currentTimeMillis();
+
+        if (ACTION_WIDGET_TOGGLE_PAUSE.equals(action)) {
             if (cfg.isPaused(now)) {
                 cfg.remindersEnabled = true;
                 cfg.pausedUntilMs = 0L;
             } else {
-                cfg.pausedUntilMs = now + 60 * 60_000L; // pause 1 hour from widget
+                cfg.pausedUntilMs = now + 60 * 60_000L;
             }
             cfg.save(ctx);
             AlarmScheduler.scheduleNext(ctx);
             updateAll(ctx);
+        } else if (ACTION_WIDGET_SPEAK_NOW.equals(action)) {
+            TtsHelper.playAlert(ctx, cfg, cfg.buildSpeechText(now), true);
         }
     }
 
@@ -51,7 +57,7 @@ public class HourFlowWidgetProvider extends AppWidgetProvider {
             if (ids != null) {
                 for (int id : ids) updateSingle(ctx, mgr, id);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -59,7 +65,6 @@ public class HourFlowWidgetProvider extends AppWidgetProvider {
         AppConfig cfg = AppConfig.load(ctx);
         long now = System.currentTimeMillis();
         boolean paused = cfg.isPaused(now);
-        int todayCount = DataStore.countToday(ctx);
 
         RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget_hourflow);
 
@@ -72,14 +77,14 @@ public class HourFlowWidgetProvider extends AppWidgetProvider {
             rv.setViewVisibility(R.id.widget_chronometer, View.GONE);
             String resumeInfo = cfg.pausedUntilMs > now
                     ? "Resumes at " + new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(cfg.pausedUntilMs))
-                    : "Tap Resume to restart";
-            rv.setTextViewText(R.id.widget_next_time, resumeInfo + " • " + todayCount + " today");
+                    : "Tap Resume to enable";
+            rv.setTextViewText(R.id.widget_next_time, resumeInfo);
         } else {
             rv.setTextViewText(R.id.widget_status, "ACTIVE");
             rv.setTextColor(R.id.widget_status, Color.parseColor("#7DD3FC"));
             rv.setInt(R.id.widget_status, "setBackgroundResource", R.drawable.widget_pill_bg);
             rv.setTextViewText(R.id.widget_btn_pause, "Pause 1h");
-            rv.setTextViewText(R.id.widget_next_label, "NEXT CHECK-IN IN");
+            rv.setTextViewText(R.id.widget_next_label, "NEXT REMINDER IN");
             rv.setViewVisibility(R.id.widget_chronometer, View.VISIBLE);
 
             long nextMs = cfg.nextAlarmMs;
@@ -91,10 +96,9 @@ public class HourFlowWidgetProvider extends AppWidgetProvider {
             rv.setChronometerCountDown(R.id.widget_chronometer, true);
 
             String nextStr = new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(nextMs));
-            rv.setTextViewText(R.id.widget_next_time, "At " + nextStr + " • " + todayCount + " logged today");
+            rv.setTextViewText(R.id.widget_next_time, "At " + nextStr + " • Every " + cfg.formattedInterval());
         }
 
-        // Toggle Pause intent
         Intent pauseIntent = new Intent(ctx, HourFlowWidgetProvider.class);
         pauseIntent.setAction(ACTION_WIDGET_TOGGLE_PAUSE);
         PendingIntent pausePi = PendingIntent.getBroadcast(
@@ -103,17 +107,14 @@ public class HourFlowWidgetProvider extends AppWidgetProvider {
         );
         rv.setOnClickPendingIntent(R.id.widget_btn_pause, pausePi);
 
-        // Open Check-in modal intent
-        Intent logIntent = new Intent(ctx, MainActivity.class);
-        logIntent.setAction(MainActivity.ACTION_OPEN_CHECKIN);
-        logIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent logPi = PendingIntent.getActivity(
-                ctx, 3002, logIntent,
+        Intent speakIntent = new Intent(ctx, HourFlowWidgetProvider.class);
+        speakIntent.setAction(ACTION_WIDGET_SPEAK_NOW);
+        PendingIntent speakPi = PendingIntent.getBroadcast(
+                ctx, 3002, speakIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        rv.setOnClickPendingIntent(R.id.widget_btn_log, logPi);
+        rv.setOnClickPendingIntent(R.id.widget_btn_speak, speakPi);
 
-        // Root opens app
         Intent openIntent = new Intent(ctx, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPi = PendingIntent.getActivity(

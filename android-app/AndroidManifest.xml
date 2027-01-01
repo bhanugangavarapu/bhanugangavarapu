@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hourflow.app"
-    android:versionCode="2"
-    android:versionName="1.0.1">
+    android:versionCode="3"
+    android:versionName="2.0.0">
 
     <uses-sdk
         android:minSdkVersion="24"
@@ -13,18 +13,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
-    <uses-feature
-        android:name="android.hardware.microphone"
-        android:required="false" />
 
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
-        </intent>
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 
@@ -76,17 +68,12 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.hourflow.app.WIDGET_TOGGLE_PAUSE" />
+                <action android:name="com.hourflow.app.WIDGET_SPEAK_NOW" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/hourflow_widget_info" />
         </receiver>
-
-        <provider
-            android:name=".ExportProvider"
-            android:authorities="com.hourflow.app.export"
-            android:exported="false"
-            android:grantUriPermissions="true" />
 
     </application>
 </manifest>

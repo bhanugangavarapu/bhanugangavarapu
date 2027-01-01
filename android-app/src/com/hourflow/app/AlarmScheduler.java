@@ -6,7 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 
 public class AlarmScheduler {
     public static final String ACTION_REMINDER = "com.hourflow.app.ACTION_REMINDER";
@@ -18,7 +20,7 @@ public class AlarmScheduler {
         if (!cfg.remindersEnabled) return 0L;
 
         long baseMs = Math.max(fromMs, cfg.pausedUntilMs);
-        int interval = Math.max(15, cfg.intervalMinutes);
+        int interval = Math.max(5, Math.min(720, cfg.intervalMinutes));
         int startMin = cfg.startHour * 60 + cfg.startMinute;
         int endMin = cfg.endHour * 60 + cfg.endMinute;
         if (endMin <= startMin) endMin = startMin + 60;
@@ -28,7 +30,7 @@ public class AlarmScheduler {
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
 
-        if (cfg.alignToHour && interval >= 15 && (60 % interval == 0 || interval % 60 == 0)) {
+        if (cfg.alignToHour && (interval < 60 && 60 % interval == 0 || interval % 60 == 0)) {
             if (interval < 60) {
                 int m = cal.get(Calendar.MINUTE);
                 int nextM = ((m / interval) + 1) * interval;
@@ -38,7 +40,6 @@ public class AlarmScheduler {
                 int stepHours = Math.max(1, interval / 60);
                 cal.set(Calendar.MINUTE, 0);
                 cal.add(Calendar.HOUR_OF_DAY, 1);
-                // align stepHours relative to startHour
                 int tries = 0;
                 while (tries < 24 && Math.floorMod(cal.get(Calendar.HOUR_OF_DAY) - cfg.startHour, stepHours) != 0) {
                     cal.add(Calendar.HOUR_OF_DAY, 1);
@@ -53,8 +54,7 @@ public class AlarmScheduler {
             cal.add(Calendar.MINUTE, interval);
         }
 
-        // Advance until day is active & time is within [startMin, endMin]
-        for (int i = 0; i < 14; i++) {
+        for (int i = 0; i < 40; i++) {
             int dayOfWeek = cal.get(Calendar.DAY_OF_WEEK);
             int curMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
             if (!cfg.isDayActive(dayOfWeek) || curMin > endMin) {
@@ -79,13 +79,26 @@ public class AlarmScheduler {
         return cal.getTimeInMillis();
     }
 
+    public static List<Long> computeUpcoming(AppConfig cfg, long fromMs, int count) {
+        List<Long> list = new ArrayList<>();
+        if (!cfg.remindersEnabled || count <= 0) return list;
+        long cursor = fromMs;
+        for (int i = 0; i < count; i++) {
+            long next = computeNextTriggerMs(cfg, cursor);
+            if (next <= cursor) break;
+            list.add(next);
+            cursor = next + 1000L;
+        }
+        return list;
+    }
+
     public static long scheduleNext(Context ctx) {
         AppConfig cfg = AppConfig.load(ctx);
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return 0L;
 
         PendingIntent pi = mainPendingIntent(ctx);
-        am.cancel(pi);
+        try { am.cancel(pi); } catch (Throwable ignored) {}
 
         if (!cfg.remindersEnabled) {
             cfg.nextAlarmMs = 0L;
@@ -118,17 +131,8 @@ public class AlarmScheduler {
                 ctx, REQ_SNOOZE, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        am.cancel(pi);
+        try { am.cancel(pi); } catch (Throwable ignored) {}
         setExactSafe(am, triggerMs, pi);
-    }
-
-    public static void cancelAll(Context ctx) {
-        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am != null) am.cancel(mainPendingIntent(ctx));
-        AppConfig cfg = AppConfig.load(ctx);
-        cfg.nextAlarmMs = 0L;
-        cfg.save(ctx);
-        HourFlowWidgetProvider.updateAll(ctx);
     }
 
     private static PendingIntent mainPendingIntent(Context ctx) {

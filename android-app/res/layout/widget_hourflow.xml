@@ -62,7 +62,7 @@
                 android:id="@+id/widget_next_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="NEXT CHECK-IN"
+                android:text="NEXT REMINDER IN"
                 android:textColor="#99CBD5E1"
                 android:textSize="10sp"
                 android:letterSpacing="0.08" />
@@ -80,9 +80,11 @@
                 android:id="@+id/widget_next_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Next at 3:00 PM • 0 logged today"
+                android:text="At 6:00 PM • Every 1 hr"
                 android:textColor="#B8E2E8F0"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
         </LinearLayout>
 
         <LinearLayout
@@ -100,13 +102,13 @@
                 android:paddingRight="14dp"
                 android:paddingTop="7dp"
                 android:paddingBottom="7dp"
-                android:text="Pause"
+                android:text="Pause 1h"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/widget_btn_log"
+                android:id="@+id/widget_btn_speak"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
@@ -115,7 +117,7 @@
                 android:paddingRight="14dp"
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp"
-                android:text="+ Check In"
+                android:text="▶ Speak"
                 android:textColor="#7DD3FC"
                 android:textSize="11sp"
                 android:textStyle="bold" />

@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'package:intl/intl.dart';
 
 enum SilentPolicy { adaptive, respectDnd, always }
 
@@ -13,57 +13,6 @@ enum ChimeSound {
   const ChimeSound(this.label, this.assetPath);
 }
 
-class CheckInEntry {
-  static const categories = [
-    'Deep Work',
-    'Meeting',
-    'Break',
-    'Admin',
-    'Personal',
-  ];
-
-  final String id;
-  final DateTime timestamp;
-  final String note;
-  final String category;
-  final String source; // app | voice | quick_reply | done_action
-
-  const CheckInEntry({
-    required this.id,
-    required this.timestamp,
-    required this.note,
-    required this.category,
-    this.source = 'app',
-  });
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'timestampMs': timestamp.millisecondsSinceEpoch,
-        'note': note,
-        'category': category,
-        'source': source,
-      };
-
-  factory CheckInEntry.fromJson(Map<String, dynamic> json) => CheckInEntry(
-        id: json['id'] as String,
-        timestamp: DateTime.fromMillisecondsSinceEpoch(json['timestampMs'] as int),
-        note: (json['note'] as String?) ?? '',
-        category: (json['category'] as String?) ?? 'Deep Work',
-        source: (json['source'] as String?) ?? 'app',
-      );
-
-  static String encodeList(List<CheckInEntry> entries) =>
-      jsonEncode(entries.map((e) => e.toJson()).toList());
-
-  static List<CheckInEntry> decodeList(String raw) {
-    final list = jsonDecode(raw) as List<dynamic>;
-    return list
-        .map((e) => CheckInEntry.fromJson(e as Map<String, dynamic>))
-        .toList()
-      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-  }
-}
-
 class AppConfig {
   final int intervalMinutes;
   final bool alignToHour;
@@ -76,6 +25,8 @@ class AppConfig {
   final ChimeSound chimeSound;
   final bool ttsEnabled;
   final String ttsTemplate;
+  final double ttsRate;
+  final double ttsPitch;
   final bool vibrateEnabled;
   final SilentPolicy silentPolicy;
   final int snoozeMinutes;
@@ -93,7 +44,9 @@ class AppConfig {
     this.chimeEnabled = true,
     this.chimeSound = ChimeSound.crystal,
     this.ttsEnabled = true,
-    this.ttsTemplate = 'It is {time}. Quick check-in: what are you working on?',
+    this.ttsTemplate = 'It is {time}.',
+    this.ttsRate = 0.96,
+    this.ttsPitch = 1.0,
     this.vibrateEnabled = true,
     this.silentPolicy = SilentPolicy.adaptive,
     this.snoozeMinutes = 10,
@@ -103,40 +56,45 @@ class AppConfig {
 
   bool isPaused(DateTime now) => pausedUntil != null && pausedUntil!.isAfter(now);
 
+  String buildSpeechText(DateTime timestamp) {
+    final timeStr = timestamp.minute == 0
+        ? DateFormat('h a').format(timestamp)
+        : DateFormat('h:mm a').format(timestamp);
+    final hourStr = DateFormat('h a').format(timestamp);
+    final dayStr = DateFormat('EEEE').format(timestamp);
+    final tpl = ttsTemplate.trim().isEmpty ? 'It is {time}.' : ttsTemplate.trim();
+    final hasTime = tpl.contains('{time}') || tpl.contains('{hour}');
+    final rendered = tpl
+        .replaceAll('{time}', timeStr)
+        .replaceAll('{hour}', hourStr)
+        .replaceAll('{day}', dayStr);
+    return hasTime ? rendered : 'It is $timeStr. $rendered';
+  }
+
   DateTime computeNextTrigger(DateTime from) {
     var base = isPaused(from) ? pausedUntil! : from;
-    var candidate = DateTime(base.year, base.month, base.day, base.hour, base.minute);
+    var candidate =
+        DateTime(base.year, base.month, base.day, base.hour, base.minute);
     if (alignToHour && intervalMinutes >= 60) {
-      candidate = DateTime(candidate.year, candidate.month, candidate.day, candidate.hour + 1);
+      candidate = DateTime(
+          candidate.year, candidate.month, candidate.day, candidate.hour + 1);
     } else {
       candidate = candidate.add(Duration(minutes: intervalMinutes));
     }
-
     final startMin = startHour * 60 + startMinute;
     final endMin = endHour * 60 + endMinute;
-
-    for (var i = 0; i < 14; i++) {
+    for (var i = 0; i < 40; i++) {
       final bit = candidate.weekday - 1;
       final activeDay = (activeDaysMask & (1 << bit)) != 0;
       final curMin = candidate.hour * 60 + candidate.minute;
       if (!activeDay || curMin > endMin) {
-        candidate = DateTime(
-          candidate.year,
-          candidate.month,
-          candidate.day + 1,
-          startHour,
-          startMinute,
-        );
+        candidate = DateTime(candidate.year, candidate.month, candidate.day + 1,
+            startHour, startMinute);
         continue;
       }
       if (curMin < startMin) {
         candidate = DateTime(
-          candidate.year,
-          candidate.month,
-          candidate.day,
-          startHour,
-          startMinute,
-        );
+            candidate.year, candidate.month, candidate.day, startHour, startMinute);
       }
       if (candidate.isAfter(base)) return candidate;
       candidate = candidate.add(Duration(minutes: intervalMinutes));
@@ -156,6 +114,8 @@ class AppConfig {
     ChimeSound? chimeSound,
     bool? ttsEnabled,
     String? ttsTemplate,
+    double? ttsRate,
+    double? ttsPitch,
     bool? vibrateEnabled,
     SilentPolicy? silentPolicy,
     int? snoozeMinutes,
@@ -175,6 +135,8 @@ class AppConfig {
         chimeSound: chimeSound ?? this.chimeSound,
         ttsEnabled: ttsEnabled ?? this.ttsEnabled,
         ttsTemplate: ttsTemplate ?? this.ttsTemplate,
+        ttsRate: ttsRate ?? this.ttsRate,
+        ttsPitch: ttsPitch ?? this.ttsPitch,
         vibrateEnabled: vibrateEnabled ?? this.vibrateEnabled,
         silentPolicy: silentPolicy ?? this.silentPolicy,
         snoozeMinutes: snoozeMinutes ?? this.snoozeMinutes,

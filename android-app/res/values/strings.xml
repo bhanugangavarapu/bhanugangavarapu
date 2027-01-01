@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HourFlow</string>
-    <string name="widget_name">HourFlow Focus Timer</string>
-    <string name="widget_desc">Shows next hourly check-in countdown and quick pause toggle.</string>
+    <string name="widget_name">HourFlow Time Reminder</string>
+    <string name="widget_desc">Shows next spoken time announcement countdown with Pause and Speak buttons.</string>
 </resources>

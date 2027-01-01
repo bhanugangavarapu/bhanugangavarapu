@@ -79,11 +79,11 @@ public class TtsHelper {
 
         if (cfg.chimeEnabled) {
             playChime(appCtx, cfg.chimeSound, useAlarmStream);
-            delaySpeechMs = 1100L;
+            delaySpeechMs = 1050L;
         }
 
-        if (cfg.ttsEnabled && speechText != null && !speechText.trim().isEmpty()) {
-            MAIN.postDelayed(() -> speak(appCtx, speechText, useAlarmStream), delaySpeechMs);
+        if ((cfg.ttsEnabled || forcePlay) && speechText != null && !speechText.trim().isEmpty()) {
+            MAIN.postDelayed(() -> speak(appCtx, speechText, cfg.ttsRate, cfg.ttsPitch, useAlarmStream), delaySpeechMs);
         }
     }
 
@@ -121,17 +121,17 @@ public class TtsHelper {
             });
             activePlayer = mp;
             mp.prepareAsync();
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
-    public static void speak(Context ctx, String text, boolean useAlarmStream) {
+    public static void speak(Context ctx, String text, float rate, float pitch, boolean useAlarmStream) {
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         final PowerManager.WakeLock wl = pm != null
                 ? pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hourflow:tts")
                 : null;
         if (wl != null) {
-            try { wl.acquire(10_000L); } catch (Exception ignored) {}
+            try { wl.acquire(12_000L); } catch (Throwable ignored) {}
         }
 
         MAIN.post(() -> {
@@ -147,8 +147,8 @@ public class TtsHelper {
                     }
                     try {
                         activeTts.setLanguage(Locale.getDefault());
-                        activeTts.setSpeechRate(0.97f);
-                        activeTts.setPitch(1.02f);
+                        activeTts.setSpeechRate(Math.max(0.6f, Math.min(1.6f, rate)));
+                        activeTts.setPitch(Math.max(0.7f, Math.min(1.4f, pitch)));
                         AudioAttributes attrs = new AudioAttributes.Builder()
                                 .setUsage(useAlarmStream ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_ASSISTANT)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -161,12 +161,12 @@ public class TtsHelper {
                             @Override public void onError(String id) { cleanupTts(wl); }
                         });
                         activeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, uttId);
-                        MAIN.postDelayed(() -> cleanupTts(wl), 9500L);
-                    } catch (Exception e) {
+                        MAIN.postDelayed(() -> cleanupTts(wl), 11_000L);
+                    } catch (Throwable e) {
                         cleanupTts(wl);
                     }
                 });
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 releaseWake(wl);
             }
         });
@@ -192,7 +192,7 @@ public class TtsHelper {
         try {
             Vibrator v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null && v.hasVibrator()) {
-                long[] pattern = new long[] {0, 120, 90, 180};
+                long[] pattern = new long[] {0, 110, 80, 160};
                 if (Build.VERSION.SDK_INT >= 26) {
                     v.vibrate(VibrationEffect.createWaveform(pattern, -1));
                 } else {

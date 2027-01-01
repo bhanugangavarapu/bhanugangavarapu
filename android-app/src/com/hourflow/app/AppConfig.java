@@ -21,13 +21,19 @@ public class AppConfig {
             "Crystal Bell", "Soft Marimba", "Singing Bowl", "Gentle Ping"
     };
 
+    public static final String[] MESSAGE_PRESETS = new String[] {
+            "It is {time}.",
+            "It is {time}. Time to drink water.",
+            "It is {time}. Take a quick stretch.",
+            "Hey, it is {time}. Stay focused!"
+    };
+
     public int intervalMinutes = 60;
     public boolean alignToHour = true;
     public int startHour = 9;
     public int startMinute = 0;
     public int endHour = 21;
     public int endMinute = 0;
-    // Bitmask: bit 0 = Mon, bit 1 = Tue, ..., bit 6 = Sun. Default Mon-Fri (0x1F) or all days (0x7F)
     public int activeDaysMask = 0x7F;
     public boolean remindersEnabled = true;
     public long pausedUntilMs = 0L;
@@ -36,18 +42,19 @@ public class AppConfig {
     public boolean chimeEnabled = true;
     public String chimeSound = "crystal";
     public boolean ttsEnabled = true;
-    public String ttsTemplate = "It is {time}. Quick check-in: what are you working on?";
+    public String ttsTemplate = "It is {time}.";
+    public float ttsRate = 0.96f;
+    public float ttsPitch = 1.0f;
     public boolean vibrateEnabled = true;
     public String silentPolicy = POLICY_ADAPTIVE;
     public int snoozeMinutes = 10;
 
     public String themeId = ThemePalette.AURORA_GLASS.id;
-    public String defaultCategory = "Deep Work";
 
     public static AppConfig load(Context ctx) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         AppConfig c = new AppConfig();
-        c.intervalMinutes = p.getInt("intervalMinutes", 60);
+        c.intervalMinutes = Math.max(5, Math.min(720, p.getInt("intervalMinutes", 60)));
         c.alignToHour = p.getBoolean("alignToHour", true);
         c.startHour = p.getInt("startHour", 9);
         c.startMinute = p.getInt("startMinute", 0);
@@ -60,12 +67,18 @@ public class AppConfig {
         c.chimeEnabled = p.getBoolean("chimeEnabled", true);
         c.chimeSound = p.getString("chimeSound", "crystal");
         c.ttsEnabled = p.getBoolean("ttsEnabled", true);
-        c.ttsTemplate = p.getString("ttsTemplate", "It is {time}. Quick check-in: what are you working on?");
+        String savedTpl = p.getString("ttsTemplate", "It is {time}.");
+        // Clean up legacy check-in default prompt when upgrading from v1
+        if (savedTpl != null && savedTpl.contains("Quick check-in: what are you working on?")) {
+            savedTpl = "It is {time}.";
+        }
+        c.ttsTemplate = (savedTpl == null || savedTpl.trim().isEmpty()) ? "It is {time}." : savedTpl;
+        c.ttsRate = p.getFloat("ttsRate", 0.96f);
+        c.ttsPitch = p.getFloat("ttsPitch", 1.0f);
         c.vibrateEnabled = p.getBoolean("vibrateEnabled", true);
         c.silentPolicy = p.getString("silentPolicy", POLICY_ADAPTIVE);
         c.snoozeMinutes = p.getInt("snoozeMinutes", 10);
         c.themeId = p.getString("themeId", ThemePalette.AURORA_GLASS.id);
-        c.defaultCategory = p.getString("defaultCategory", "Deep Work");
         return c;
     }
 
@@ -85,11 +98,12 @@ public class AppConfig {
                 .putString("chimeSound", chimeSound)
                 .putBoolean("ttsEnabled", ttsEnabled)
                 .putString("ttsTemplate", ttsTemplate)
+                .putFloat("ttsRate", ttsRate)
+                .putFloat("ttsPitch", ttsPitch)
                 .putBoolean("vibrateEnabled", vibrateEnabled)
                 .putString("silentPolicy", silentPolicy)
                 .putInt("snoozeMinutes", snoozeMinutes)
                 .putString("themeId", themeId)
-                .putString("defaultCategory", defaultCategory)
                 .apply();
     }
 
@@ -98,14 +112,13 @@ public class AppConfig {
     }
 
     public boolean isDayActive(int calendarDayOfWeek) {
-        // Calendar.MONDAY=2 -> bit 0 ... Calendar.SUNDAY=1 -> bit 6
         int bit = (calendarDayOfWeek == Calendar.SUNDAY) ? 6 : (calendarDayOfWeek - Calendar.MONDAY);
         return (activeDaysMask & (1 << bit)) != 0;
     }
 
     public void toggleDayBit(int bit) {
         int next = activeDaysMask ^ (1 << bit);
-        if (next != 0) activeDaysMask = next; // keep at least 1 active day
+        if (next != 0) activeDaysMask = next;
     }
 
     public String formattedStart() {
@@ -116,11 +129,30 @@ public class AppConfig {
         return formatHourMinute(endHour, endMinute);
     }
 
+    public String formattedShortWindow() {
+        return compactTime(startHour, startMinute) + "–" + compactTime(endHour, endMinute);
+    }
+
+    public static String compactTime(int hour, int minute) {
+        int h12 = hour % 12;
+        if (h12 == 0) h12 = 12;
+        String ampm = hour < 12 ? "a" : "p";
+        return minute == 0 ? (h12 + ampm) : String.format(Locale.US, "%d:%02d%s", h12, minute, ampm);
+    }
+
     public static String formatHourMinute(int hour, int minute) {
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, hour);
         cal.set(Calendar.MINUTE, minute);
         return new SimpleDateFormat("h:mm a", Locale.getDefault()).format(cal.getTime());
+    }
+
+    public String formattedInterval() {
+        if (intervalMinutes >= 60 && intervalMinutes % 60 == 0) {
+            int hrs = intervalMinutes / 60;
+            return hrs == 1 ? "1 hr" : hrs + " hrs";
+        }
+        return intervalMinutes + " min";
     }
 
     public static String chimeLabel(String id) {
@@ -138,23 +170,43 @@ public class AppConfig {
 
     public static String policyDesc(String policy) {
         if (POLICY_ALWAYS.equals(policy)) {
-            return "Exact chime & voice reminder even when muted";
+            return "Speaks time & chime even when phone is muted";
         }
         if (POLICY_RESPECT_DND.equals(policy)) {
             return "Vibrate only on Silent; stay quiet during DND";
         }
-        return "Gentle chime & voice during active hours; quiet during DND";
+        return "Chime & voice during active hours; quiet during DND";
     }
 
+    /**
+     * Renders the user's custom spoken message replacing:
+     *   {time} -> e.g. "3 PM" or "3:30 PM"
+     *   {hour} -> e.g. "3 PM"
+     *   {day}  -> e.g. "Friday"
+     * If the user's text does not contain {time} or {hour}, automatically prepends
+     * "It is {time}. " so the time is always spoken clearly.
+     */
     public String buildSpeechText(long timestampMs) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(timestampMs);
         int min = cal.get(Calendar.MINUTE);
-        String fmt = (min == 0) ? "h a" : "h:mm a";
-        String timeStr = new SimpleDateFormat(fmt, Locale.getDefault()).format(cal.getTime());
+        String timeStr = new SimpleDateFormat(min == 0 ? "h a" : "h:mm a", Locale.getDefault()).format(cal.getTime());
+        String hourStr = new SimpleDateFormat("h a", Locale.getDefault()).format(cal.getTime());
+        String dayStr = new SimpleDateFormat("EEEE", Locale.getDefault()).format(cal.getTime());
+
         String tpl = (ttsTemplate == null || ttsTemplate.trim().isEmpty())
-                ? "It is {time}. What are you working on?"
-                : ttsTemplate;
-        return tpl.replace("{time}", timeStr);
+                ? "It is {time}."
+                : ttsTemplate.trim();
+
+        boolean hasTimeToken = tpl.contains("{time}") || tpl.contains("{hour}");
+        String rendered = tpl
+                .replace("{time}", timeStr)
+                .replace("{hour}", hourStr)
+                .replace("{day}", dayStr);
+
+        if (!hasTimeToken) {
+            return "It is " + timeStr + ". " + rendered;
+        }
+        return rendered;
     }
 }

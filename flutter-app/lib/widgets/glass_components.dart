@@ -3,7 +3,6 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-import '../models/models.dart';
 import '../theme/hourflow_themes.dart';
 
 class AuroraBackdrop extends StatelessWidget {
@@ -112,15 +111,15 @@ class CountdownRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
-      size: const Size(232, 232),
+      size: const Size(236, 236),
       painter: _CountdownRingPainter(
         theme: theme,
         progress: progress,
         paused: paused,
       ),
       child: SizedBox(
-        width: 232,
-        height: 232,
+        width: 236,
+        height: 236,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -196,77 +195,4 @@ class _CountdownRingPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CountdownRingPainter old) =>
       old.progress != progress || old.paused != paused || old.theme.id != theme.id;
-}
-
-class CategoryDonutChart extends StatelessWidget {
-  final HourFlowTheme theme;
-  final Map<String, int> totals;
-
-  const CategoryDonutChart({super.key, required this.theme, required this.totals});
-
-  @override
-  Widget build(BuildContext context) {
-    final sum = totals.values.fold(0, (a, b) => a + b);
-    return CustomPaint(
-      size: const Size(128, 128),
-      painter: _DonutPainter(theme: theme, totals: totals, total: sum),
-      child: SizedBox(
-        width: 128,
-        height: 128,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              '$sum',
-              style: TextStyle(
-                color: theme.textPrimary,
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text('TOTAL', style: TextStyle(color: theme.textMuted, fontSize: 10)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DonutPainter extends CustomPainter {
-  final HourFlowTheme theme;
-  final Map<String, int> totals;
-  final int total;
-
-  _DonutPainter({required this.theme, required this.totals, required this.total});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    const stroke = 13.0;
-    final rect = Rect.fromCircle(center: center, radius: size.width / 2 - stroke);
-    final base = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..color = theme.textPrimary.withValues(alpha: 0.14);
-    canvas.drawArc(rect, 0, math.pi * 2, false, base);
-    if (total == 0) return;
-
-    var start = -math.pi / 2;
-    for (final cat in CheckInEntry.categories) {
-      final count = totals[cat] ?? 0;
-      if (count == 0) continue;
-      final sweep = (count / total) * math.pi * 2;
-      final p = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke
-        ..strokeCap = StrokeCap.round
-        ..color = HourFlowTheme.categoryColor(cat);
-      canvas.drawArc(rect, start + 0.05, math.max(0.08, sweep - 0.1), false, p);
-      start += sweep;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DonutPainter old) =>
-      old.total != total || old.theme.id != theme.id;
 }
