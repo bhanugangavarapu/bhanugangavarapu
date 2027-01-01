@@ -165,6 +165,47 @@ public class AlarmScheduler {
         }
     }
 
+    public static void scheduleTaskAlarm(Context ctx, NoteItem item) {
+        if (item == null || item.isDeleted || item.isArchived || !item.isTask
+                || NoteItem.STATUS_DONE.equals(item.status) || item.reminderAtMs <= System.currentTimeMillis()) {
+            if (item != null) cancelTaskAlarm(ctx, item.reminderAlarmId);
+            return;
+        }
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = taskPendingIntent(ctx, item.id, item.reminderAlarmId);
+        try { am.cancel(pi); } catch (Throwable ignored) {}
+        setExactSafe(am, item.reminderAtMs, pi);
+    }
+
+    public static void cancelTaskAlarm(Context ctx, int alarmId) {
+        if (alarmId == 0) return;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = taskPendingIntent(ctx, "", alarmId);
+        try { am.cancel(pi); } catch (Throwable ignored) {}
+    }
+
+    public static void rescheduleAllTaskAlarms(Context ctx) {
+        long now = System.currentTimeMillis();
+        for (NoteItem n : NoteStore.loadAll(ctx)) {
+            if (!n.isDeleted && !n.isArchived && n.isTask
+                    && !NoteItem.STATUS_DONE.equals(n.status) && n.reminderAtMs > now) {
+                scheduleTaskAlarm(ctx, n);
+            }
+        }
+    }
+
+    private static PendingIntent taskPendingIntent(Context ctx, String noteId, int alarmId) {
+        Intent i = new Intent(ctx, TaskAlarmReceiver.class);
+        i.setAction(TaskAlarmReceiver.ACTION_TASK_ALARM);
+        i.putExtra(TaskAlarmReceiver.EXTRA_NOTE_ID, noteId == null ? "" : noteId);
+        return PendingIntent.getBroadcast(
+                ctx, alarmId, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
     public static boolean isWithinActiveWindow(AppConfig cfg, long nowMs) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(nowMs);

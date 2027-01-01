@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="14dp"
+    android:padding="13dp"
     android:gravity="center_vertical">
 
     <LinearLayout
@@ -15,8 +15,8 @@
         android:gravity="center_vertical">
 
         <ImageView
-            android:layout_width="22dp"
-            android:layout_height="22dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:src="@drawable/ic_stat_hourflow"
             android:contentDescription="HourFlow" />
 
@@ -24,10 +24,10 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="7dp"
             android:text="HourFlow"
             android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -35,20 +35,20 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_pill_bg"
-            android:paddingLeft="10dp"
-            android:paddingRight="10dp"
+            android:paddingLeft="9dp"
+            android:paddingRight="9dp"
             android:paddingTop="3dp"
             android:paddingBottom="3dp"
             android:text="ACTIVE"
             android:textColor="#7DD3FC"
-            android:textSize="10sp"
+            android:textSize="9.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="7dp"
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
@@ -64,7 +64,7 @@
                 android:layout_height="wrap_content"
                 android:text="NEXT REMINDER IN"
                 android:textColor="#99CBD5E1"
-                android:textSize="10sp"
+                android:textSize="9.5sp"
                 android:letterSpacing="0.08" />
 
             <Chronometer
@@ -73,54 +73,83 @@
                 android:layout_height="wrap_content"
                 android:countDown="true"
                 android:textColor="#FFFFFF"
-                android:textSize="26sp"
+                android:textSize="24sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_next_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="At 6:00 PM • Every 1 hr"
+                android:text="At 6:00 PM • 0 open tasks"
                 android:textColor="#B8E2E8F0"
-                android:textSize="11sp"
+                android:textSize="10.5sp"
                 android:maxLines="1"
                 android:ellipsize="end" />
         </LinearLayout>
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/widget_btn_pause"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:gravity="end">
+            android:background="@drawable/widget_btn_bg"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:paddingTop="7dp"
+            android:paddingBottom="7dp"
+            android:text="Pause 1h"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
-            <TextView
-                android:id="@+id/widget_btn_pause"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/widget_btn_bg"
-                android:paddingLeft="14dp"
-                android:paddingRight="14dp"
-                android:paddingTop="7dp"
-                android:paddingBottom="7dp"
-                android:text="Pause 1h"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="9dp"
+        android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/widget_btn_speak"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:background="@drawable/widget_pill_bg"
-                android:paddingLeft="14dp"
-                android:paddingRight="14dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="▶ Speak"
-                android:textColor="#7DD3FC"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/widget_btn_note"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:background="@drawable/widget_btn_bg"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="+ Note"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_btn_rec"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:gravity="center"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="● Rec"
+            android:textColor="#FB7185"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_btn_speak"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:gravity="center"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="▶ Speak"
+            android:textColor="#7DD3FC"
+            android:textSize="11sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

@@ -1,7 +1,7 @@
 name: hourflow
-description: Beautiful glassmorphic hourly productivity check-in reminder app for Android & iOS.
+description: Glassmorphic spoken time reminders, voice notes (.m4a), transcripts, and actionable tasks for Android & iOS.
 publish_to: "none"
-version: 1.0.0+1
+version: 3.0.0+4
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -13,8 +13,9 @@ dependencies:
   intl: ^0.19.0
   flutter_local_notifications: ^18.0.1
   flutter_tts: ^4.2.0
-  speech_to_text: ^7.0.0
+  record: ^5.2.0
   audioplayers: ^6.1.0
+  speech_to_text: ^7.0.0
   home_widget: ^0.7.0
   share_plus: ^10.1.2
   path_provider: ^2.1.5

@@ -180,13 +180,19 @@ public class AppConfig {
 
     /**
      * Renders the user's custom spoken message replacing:
-     *   {time} -> e.g. "3 PM" or "3:30 PM"
-     *   {hour} -> e.g. "3 PM"
-     *   {day}  -> e.g. "Friday"
+     *   {time}       -> e.g. "3 PM" or "3:30 PM"
+     *   {hour}       -> e.g. "3 PM"
+     *   {day}        -> e.g. "Friday"
+     *   {task_count} -> e.g. "3 open tasks" or "no open tasks"
+     *   {top_task}   -> title of highest-priority overdue/pending task
      * If the user's text does not contain {time} or {hour}, automatically prepends
      * "It is {time}. " so the time is always spoken clearly.
      */
     public String buildSpeechText(long timestampMs) {
+        return buildSpeechText(timestampMs, null);
+    }
+
+    public String buildSpeechText(long timestampMs, Context ctx) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(timestampMs);
         int min = cal.get(Calendar.MINUTE);
@@ -203,6 +209,18 @@ public class AppConfig {
                 .replace("{time}", timeStr)
                 .replace("{hour}", hourStr)
                 .replace("{day}", dayStr);
+
+        if (tpl.contains("{task_count}") || tpl.contains("{top_task}")) {
+            int count = (ctx != null) ? NoteStore.openTaskCount(ctx) : 0;
+            String top = (ctx != null) ? NoteStore.topUrgentTaskTitle(ctx) : "";
+            String countPhrase = count == 0
+                    ? "no open tasks"
+                    : (count == 1 ? "1 open task" : count + " open tasks");
+            String topPhrase = (top == null || top.isEmpty()) ? "all caught up" : top;
+            rendered = rendered
+                    .replace("{task_count}", countPhrase)
+                    .replace("{top_task}", topPhrase);
+        }
 
         if (!hasTimeToken) {
             return "It is " + timeStr + ". " + rendered;

@@ -9,6 +9,7 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context ctx, Intent intent) {
         if (intent == null) return;
         AlarmScheduler.scheduleNext(ctx);
+        AlarmScheduler.rescheduleAllTaskAlarms(ctx);
         HourFlowWidgetProvider.updateAll(ctx);
     }
 }

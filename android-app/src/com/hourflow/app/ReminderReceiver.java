@@ -26,18 +26,11 @@ public class ReminderReceiver extends BroadcastReceiver {
         AppConfig cfg = AppConfig.load(ctx);
         long now = System.currentTimeMillis();
 
-        if (!isSnooze) {
-            AlarmScheduler.scheduleNext(ctx);
-        }
+        if (!isSnooze) AlarmScheduler.scheduleNext(ctx);
+        if (!isSnooze && cfg.isPaused(now)) return;
+        if (!isSnooze && !AlarmScheduler.isWithinActiveWindow(cfg, now)) return;
 
-        if (!isSnooze && cfg.isPaused(now)) {
-            return;
-        }
-        if (!isSnooze && !AlarmScheduler.isWithinActiveWindow(cfg, now)) {
-            return;
-        }
-
-        String spoken = cfg.buildSpeechText(now);
+        String spoken = cfg.buildSpeechText(now, ctx);
         showReminderNotification(ctx, cfg, now, spoken, false);
         TtsHelper.playAlert(ctx, cfg, spoken, false);
         HourFlowWidgetProvider.updateAll(ctx);
@@ -52,7 +45,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                 "Spoken Time Reminders",
                 NotificationManager.IMPORTANCE_HIGH
         );
-        ch.setDescription("HourFlow time announcements with repeat voice and snooze actions.");
+        ch.setDescription("HourFlow time announcements with repeat voice, quick note, and snooze actions.");
         ch.enableLights(true);
         ch.setLightColor(Color.parseColor("#38BDF8"));
         ch.enableVibration(false);
@@ -67,7 +60,7 @@ public class ReminderReceiver extends BroadcastReceiver {
 
         String timeLabel = new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(nowMs));
         String title = (isTest ? "Preview • " : "") + timeLabel + " Reminder";
-        String body = (spokenText == null || spokenText.trim().isEmpty()) ? cfg.buildSpeechText(nowMs) : spokenText;
+        String body = (spokenText == null || spokenText.trim().isEmpty()) ? cfg.buildSpeechText(nowMs, ctx) : spokenText;
         Icon actionIcon = Icon.createWithResource(ctx, R.drawable.ic_stat_hourflow);
 
         Intent openIntent = new Intent(ctx, MainActivity.class);
@@ -77,7 +70,14 @@ public class ReminderReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        // Repeat Voice action
+        Intent noteIntent = new Intent(ctx, MainActivity.class);
+        noteIntent.setAction(MainActivity.ACTION_NEW_NOTE);
+        noteIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent notePi = PendingIntent.getActivity(
+                ctx, 2005, noteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
         Intent repeatIntent = new Intent(ctx, NotificationActionReceiver.class);
         repeatIntent.setAction(NotificationActionReceiver.ACTION_REPEAT_VOICE);
         repeatIntent.putExtra(NotificationActionReceiver.EXTRA_TEXT, body);
@@ -85,28 +85,13 @@ public class ReminderReceiver extends BroadcastReceiver {
                 ctx, 2002, repeatIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        Notification.Action repeatAction = new Notification.Action.Builder(
-                actionIcon, "Repeat", repeatPi).build();
 
-        // Snooze action
         Intent snoozeIntent = new Intent(ctx, NotificationActionReceiver.class);
         snoozeIntent.setAction(NotificationActionReceiver.ACTION_SNOOZE);
         PendingIntent snoozePi = PendingIntent.getBroadcast(
                 ctx, 2003, snoozeIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        Notification.Action snoozeAction = new Notification.Action.Builder(
-                actionIcon, "Snooze " + cfg.snoozeMinutes + "m", snoozePi).build();
-
-        // Dismiss action
-        Intent dismissIntent = new Intent(ctx, NotificationActionReceiver.class);
-        dismissIntent.setAction(NotificationActionReceiver.ACTION_DISMISS);
-        PendingIntent dismissPi = PendingIntent.getBroadcast(
-                ctx, 2004, dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-        Notification.Action dismissAction = new Notification.Action.Builder(
-                actionIcon, "Dismiss", dismissPi).build();
 
         Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
                 ? new Notification.Builder(ctx, CHANNEL_ID)
@@ -121,13 +106,12 @@ public class ReminderReceiver extends BroadcastReceiver {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(contentPi)
-                .addAction(repeatAction)
-                .addAction(snoozeAction)
-                .addAction(dismissAction);
+                .addAction(new Notification.Action.Builder(actionIcon, "+ Note", notePi).build())
+                .addAction(new Notification.Action.Builder(actionIcon, "Repeat", repeatPi).build())
+                .addAction(new Notification.Action.Builder(actionIcon, "Snooze " + cfg.snoozeMinutes + "m", snoozePi).build());
 
         try {
             nm.notify(NOTIF_ID, nb.build());
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 }
