@@ -1,13 +1,23 @@
-# HourFlow v4.1.0 — Liquid Glass & Personal Voice Studio
+# HourFlow v5.0.0 — Yearly 15-Min Diary & Bilingual Voice
 
-A modern **2026/2027 Liquid Glass** spoken time reminder, personal human voice studio, voice note (`.m4a`), and actionable task app for Android. Record or import your own real voice clips for warm, natural, 100% offline hourly reminders alongside 6 bespoke refractive wallpaper themes, 22 uniform vector icons, smooth spring animations, zero keyboard overlap, and custom folder mirroring.
+A modern **2026/2027 Liquid Glass** spoken time reminder, **yearly 15-minute daily diary**, **English + Telugu → English voice conversion**, personal human voice studio, voice note (`.m4a`), and actionable task app for Android.
 
 ## Direct Download
-- **Latest APK (`v4.1.0`, 1.2 MB):** [HourFlow-v4.1.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v4.1.0.apk)
-- **Release page:** [HourFlow v4.1.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v4.1.0)
+- **Latest APK (`v5.0.0`, 1.3 MB):** [HourFlow-v5.0.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v5.0.0.apk)
+- **Release page:** [HourFlow v5.0.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v5.0.0)
 
 ## Features
-- **Personal Voice Studio (New in `v4.1.0`)**
+- **Yearly 15-Minute Daily Diary (New in `v5.0.0` — 4th Tab)**
+  - **Day Timeline**: `6 AM–10 PM` (`64` blocks) by default with 1-tap expand to **Full 24h (`96` blocks)**, `Filled Only` filter, glowing `NOW` slot indicator, and smooth auto-scroll
+  - **Block Merging**: Span one entry across `15m`, `30m`, `45m`, `1h`, `1.5h`, or `2h` with overlap protection
+  - **Year Heatmap**: 12-month compact calendar grid showing color intensity per day, yearly stats (`Days Logged`, `Time Logged`, `Top Focus`), `Today`, `Yesterday`, and **`On This Day`**
+  - **Quick Bridges**: Category chips, Mood tags, **Pick Existing Note / Voice Note**, **Promote to Task**, and **`Log Hour`** notification action right inside hourly reminders
+  - **Privacy Lock & Exports**: Opt-in **4-digit PIN** (salted SHA-256) + Android Fingerprint/Device Lock fallback with auto-lock timer; export **Markdown**, **CSV**, or **Printable HTML / Save as PDF** (mirrored to your custom folder)
+- **App-Wide English & Telugu ("Tenglish") → English Voice (New in `v5.0.0`)**
+  - Speak **English**, **Telugu**, or mixed **Tenglish** in Diary blocks, Notes, Voice Recordings, and Reminder messages — saved in **clean English** with the **original Telugu transcript preserved below**
+  - Hybrid engine in **Settings → Language & Voice → English**: **Auto**, **Gemini AI**, **OpenAI Whisper/GPT** (private local-only API keys), and **Free Device STT + MyMemory `te→en` fallback**
+  - New **`Convert Audio → English`** button on already-recorded `.m4a` voice notes
+- **Personal Voice Studio (`v4.1.0`)**
   - Record your own real voice (`.m4a`, AAC-LC 48 kbps mono, up to 30 sec per clip) or import custom audio files (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.aac`, max 12 MB) — **100% offline, any language or accent**
   - 3 selectable voice modes in **Settings → Personal Voice Studio**: **System Voice (TTS)**, **My Clip + Time** (default clip followed by natural spoken time), and **My Hourly Clips** (guided clip for every active hour `startHour..endHour`, with graceful fallback)
   - Live progress tracker, guided phrase suggestions, `Play` / `Re-record` / `Import` / `Delete` controls, and automatic wake-lock playback

@@ -62,6 +62,20 @@ public class AppConfig {
     public String storageDisplayPath = "";
     public long storageLastSyncMs = 0L;
 
+    // v5.0: Yearly 15-min Daily Diary & Lock
+    public boolean diaryDefaultFullDay = false; // false = 6 AM - 10 PM (64 slots), true = 24h (96 slots)
+    public boolean diaryLockEnabled = false;
+    public boolean diaryUseDeviceLock = true;
+    public String diaryPinHash = "";
+    public String diaryPinSalt = "";
+    public int diaryAutoLockSec = 60; // 0 = immediate, 60 = 1m, 300 = 5m, -1 = app close
+
+    // v5.0: App-wide Bilingual (EN/TE -> EN) Voice Conversion (local-only keys, never exported)
+    public String voiceToEnProvider = BilingualVoiceHelper.PROVIDER_AUTO;
+    public String dictationLangDefault = BilingualVoiceHelper.LANG_AUTO;
+    public String geminiApiKey = "";
+    public String openaiApiKey = "";
+
     public static AppConfig load(Context ctx) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         AppConfig c = new AppConfig();
@@ -95,6 +109,16 @@ public class AppConfig {
         c.storageCustomPath = p.getString("storageCustomPath", "");
         c.storageDisplayPath = p.getString("storageDisplayPath", "");
         c.storageLastSyncMs = p.getLong("storageLastSyncMs", 0L);
+        c.diaryDefaultFullDay = p.getBoolean("diaryDefaultFullDay", false);
+        c.diaryLockEnabled = p.getBoolean("diaryLockEnabled", false);
+        c.diaryUseDeviceLock = p.getBoolean("diaryUseDeviceLock", true);
+        c.diaryPinHash = p.getString("diaryPinHash", "");
+        c.diaryPinSalt = p.getString("diaryPinSalt", "");
+        c.diaryAutoLockSec = p.getInt("diaryAutoLockSec", 60);
+        c.voiceToEnProvider = p.getString("voiceToEnProvider", BilingualVoiceHelper.PROVIDER_AUTO);
+        c.dictationLangDefault = p.getString("dictationLangDefault", BilingualVoiceHelper.LANG_AUTO);
+        c.geminiApiKey = p.getString("geminiApiKey", "");
+        c.openaiApiKey = p.getString("openaiApiKey", "");
         return c;
     }
 
@@ -148,6 +172,16 @@ public class AppConfig {
                 .putString("storageCustomPath", storageCustomPath == null ? "" : storageCustomPath)
                 .putString("storageDisplayPath", storageDisplayPath == null ? "" : storageDisplayPath)
                 .putLong("storageLastSyncMs", storageLastSyncMs)
+                .putBoolean("diaryDefaultFullDay", diaryDefaultFullDay)
+                .putBoolean("diaryLockEnabled", diaryLockEnabled)
+                .putBoolean("diaryUseDeviceLock", diaryUseDeviceLock)
+                .putString("diaryPinHash", diaryPinHash == null ? "" : diaryPinHash)
+                .putString("diaryPinSalt", diaryPinSalt == null ? "" : diaryPinSalt)
+                .putInt("diaryAutoLockSec", diaryAutoLockSec)
+                .putString("voiceToEnProvider", voiceToEnProvider == null ? BilingualVoiceHelper.PROVIDER_AUTO : voiceToEnProvider)
+                .putString("dictationLangDefault", dictationLangDefault == null ? BilingualVoiceHelper.LANG_AUTO : dictationLangDefault)
+                .putString("geminiApiKey", geminiApiKey == null ? "" : geminiApiKey)
+                .putString("openaiApiKey", openaiApiKey == null ? "" : openaiApiKey)
                 .apply();
     }
 

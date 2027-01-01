@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     public static final String ACTION_NEW_NOTE = "com.hourflow.app.NEW_NOTE";
     public static final String ACTION_START_RECORD = "com.hourflow.app.START_RECORD";
     public static final String ACTION_OPEN_NOTE_ID = "com.hourflow.app.OPEN_NOTE_ID";
+    public static final String ACTION_OPEN_DIARY = "com.hourflow.app.OPEN_DIARY";
+    public static final String EXTRA_DIARY_DATE = "extra_diary_date";
+    public static final String EXTRA_DIARY_SLOT = "extra_diary_slot";
 
     private static final int REQ_NOTIF_PERM = 501;
     private static final int REQ_AUDIO_PERM = 502;
@@ -73,7 +76,9 @@ public class MainActivity extends Activity {
     private View navIndicator;
     private LinearLayout navBar;
 
-    private int activeTab = 0; // 0 = Home, 1 = Notes, 2 = Settings
+    private int activeTab = 0; // 0 = Home, 1 = Diary, 2 = Notes, 3 = Settings
+    private final DiaryTabHelper.State diaryState = new DiaryTabHelper.State();
+    private android.speech.SpeechRecognizer msgSpeechRecognizer;
     private int insetTop = 0;
     private int insetBottom = 0;
     private int insetIme = 0;
@@ -111,6 +116,7 @@ public class MainActivity extends Activity {
         try {
             cfg = AppConfig.load(this);
             theme = ThemePalette.byId(cfg.themeId);
+            diaryState.fullDay = cfg.diaryDefaultFullDay;
 
             buildRootShell();
             setupWindow();
@@ -169,9 +175,20 @@ public class MainActivity extends Activity {
             intent.setAction(Intent.ACTION_MAIN);
             NoteItem found = NoteStore.getById(this, id);
             if (found != null) {
-                switchToTab(1);
+                switchToTab(2);
                 handler.postDelayed(() -> openNoteEditor(found, false), 240L);
             }
+        } else if (ACTION_OPEN_DIARY.equals(action)) {
+            String dk = intent.getStringExtra(EXTRA_DIARY_DATE);
+            int slot = intent.getIntExtra(EXTRA_DIARY_SLOT, -1);
+            intent.setAction(Intent.ACTION_MAIN);
+            if (dk != null && dk.length() == 10) {
+                diaryState.selectedDateKey = dk;
+                diaryState.selectedYear = DiaryBlock.yearFromKey(dk);
+            }
+            diaryState.yearMode = false;
+            diaryState.focusSlot = slot;
+            switchToTab(1);
         }
     }
 
@@ -194,6 +211,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         handler.removeCallbacks(ticker);
+        DiaryLockHelper.markAppPaused();
+        if (msgSpeechRecognizer != null) {
+            BilingualVoiceHelper.stopDictation(msgSpeechRecognizer);
+            msgSpeechRecognizer = null;
+        }
         super.onPause();
     }
 
@@ -365,21 +387,26 @@ public class MainActivity extends Activity {
         navIndicator.setBackground(GlassViews.tintedPill(this, theme.accent, 25,
                 theme.isLight ? 44 : 56, 130));
 
-        final String[] labels = new String[] {"Home", "Notes", "Settings"};
-        final int[] iconRes = new int[] {R.drawable.ic_nav_home, R.drawable.ic_nav_notes, R.drawable.ic_nav_settings};
+        final String[] labels = new String[] {"Home", "Diary", "Notes", "Settings"};
+        final int[] iconRes = new int[] {
+                R.drawable.ic_nav_home,
+                R.drawable.ic_nav_diary,
+                R.drawable.ic_nav_notes,
+                R.drawable.ic_nav_settings
+        };
 
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             boolean selected = (activeTab == i);
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(4), dp(4), dp(4), dp(4));
+            item.setPadding(dp(2), dp(4), dp(2), dp(4));
 
             ImageView iv = GlassViews.icon(this, iconRes[i],
-                    selected ? theme.accent : theme.textMuted, 20);
+                    selected ? theme.accent : theme.textMuted, 19);
             item.addView(iv);
 
-            TextView lb = text(labels[i], 10.5f,
+            TextView lb = text(labels[i], 10f,
                     selected ? theme.textPrimary : theme.textMuted, selected);
             lb.setGravity(Gravity.CENTER);
             lb.setMaxLines(1);
@@ -397,7 +424,7 @@ public class MainActivity extends Activity {
         navContainer.post(() -> {
             int innerW = navContainer.getWidth() - dp(14);
             if (innerW <= 0) return;
-            int tabW = innerW / 3;
+            int tabW = innerW / 4;
             FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
             ilp.width = tabW;
             ilp.height = dp(50);
@@ -432,9 +459,26 @@ public class MainActivity extends Activity {
         liveMessagePreview = null;
         notesListContainer = null;
 
-        if (activeTab == 0) buildHomeTab(animate);
-        else if (activeTab == 1) buildNotesTab(animate);
-        else buildSettingsTab(animate);
+        if (activeTab == 0) {
+            buildHomeTab(animate);
+        } else if (activeTab == 1) {
+            DiaryTabHelper.render(this, contentContainer, cfg, theme, diaryState, animate,
+                    new DiaryTabHelper.Host() {
+                        @Override public void onRefreshDiary() { renderActiveTab(false); }
+                        @Override public boolean hasMicPermission() {
+                            return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+                        }
+                        @Override public void onRequestMicPermission(Runnable onGranted) {
+                            pendingMicCallback = onGranted;
+                            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+                        }
+                        @Override public ScrollView getScrollView() { return scrollView; }
+                    });
+        } else if (activeTab == 2) {
+            buildNotesTab(animate);
+        } else {
+            buildSettingsTab(animate);
+        }
     }
 
     // ==================== TAB 0: HOME ====================
@@ -565,7 +609,7 @@ public class MainActivity extends Activity {
                 "tap to view", openTasks > 0 ? theme.warning : theme.success);
         taskStat.setOnClickListener(v -> {
             activeFilter = "Open Tasks";
-            switchToTab(1);
+            switchToTab(2);
         });
         GlassViews.attachPressScale(taskStat);
         statRow.addView(taskStat, weightLp(1f, 4, 4));
@@ -848,6 +892,14 @@ public class MainActivity extends Activity {
             pv.setEllipsize(TextUtils.TruncateAt.END);
             mid.addView(pv);
         }
+        if (n.originalTeluguText != null && !n.originalTeluguText.trim().isEmpty()) {
+            spacer(mid, 2);
+            TextView tePv = text("TE: " + n.originalTeluguText.trim(), 10.5f, theme.textMuted, false);
+            tePv.setTypeface(Typeface.create("sans-serif", Typeface.ITALIC));
+            tePv.setMaxLines(1);
+            tePv.setEllipsize(TextUtils.TruncateAt.END);
+            mid.addView(tePv);
+        }
 
         spacer(mid, 5);
         LinearLayout meta = row();
@@ -879,7 +931,7 @@ public class MainActivity extends Activity {
     private void openNoteEditor(NoteItem existing, boolean autoRecord) {
         new NoteEditorDialog(this, theme, existing, autoRecord, new NoteEditorDialog.Callbacks() {
             @Override public void onSaved(NoteItem item) {
-                if (activeTab == 1) refreshNotesList();
+                if (activeTab == 2) refreshNotesList();
                 else renderActiveTab(false);
             }
             @Override public void onDeleted(NoteItem item) {
@@ -1043,6 +1095,39 @@ public class MainActivity extends Activity {
         }
         thsv.addView(tokRow);
         msgCard.addView(thsv);
+        spacer(msgCard, 8);
+        LinearLayout dictMsgBtn = glassIconBtn(R.drawable.ic_mic, "Dictate Message (EN / TE → English)", theme.accent);
+        dictMsgBtn.setOnClickListener(v -> {
+            Runnable go = () -> {
+                if (msgSpeechRecognizer != null) {
+                    BilingualVoiceHelper.stopDictation(msgSpeechRecognizer);
+                    msgSpeechRecognizer = null;
+                    ((TextView) dictMsgBtn.getChildAt(1)).setText("Dictate Message (EN / TE → English)");
+                    return;
+                }
+                msgSpeechRecognizer = BilingualVoiceHelper.startLiveDictation(
+                        this, cfg, cfg.dictationLangDefault,
+                        status -> ((TextView) dictMsgBtn.getChildAt(1)).setText(status),
+                        res -> {
+                            msgSpeechRecognizer = null;
+                            ((TextView) dictMsgBtn.getChildAt(1)).setText("Dictate Message (EN / TE → English)");
+                            if (!res.ok) {
+                                toast(res.errorMessage.isEmpty() ? "Voice input unavailable" : res.errorMessage);
+                                return;
+                            }
+                            msgInput.setText(res.englishText);
+                            msgInput.setSelection(res.englishText.length());
+                            toast("Updated message in English");
+                        });
+            };
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                pendingMicCallback = go;
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+            } else {
+                go.run();
+            }
+        });
+        msgCard.addView(dictMsgBtn);
         spacer(msgCard, 10);
 
         LinearLayout hearBtn = solidIconBtn(R.drawable.ic_play, "Hear Preview");
@@ -1317,7 +1402,7 @@ public class MainActivity extends Activity {
                 StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
                     cfg = AppConfig.load(MainActivity.this);
                     toast(msg);
-                    if (activeTab == 2) renderActiveTab(false);
+                    if (activeTab == 3) renderActiveTab(false);
                 }));
             });
             syncRow.addView(sBtn, weightLp(1f, 0, 4));
@@ -1335,6 +1420,150 @@ public class MainActivity extends Activity {
         }
         contentContainer.addView(locCard);
         if (animate) GlassViews.animateEntrance(locCard, animIdx++);
+        spacer(contentContainer, 14);
+
+        // 5.5 LANGUAGE & VOICE-TO-ENGLISH (EN / TE -> EN)
+        LinearLayout langCard = glassCard(24, true);
+        langCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        langCard.addView(text("Language & Voice → English", 16f, theme.textPrimary, true));
+        spacer(langCard, 3);
+        langCard.addView(text("Speak English, Telugu, or mixed Tenglish anywhere in HourFlow — saved in clean English with original Telugu preserved below.", 12f, theme.textSecondary, false));
+        spacer(langCard, 10);
+
+        String[] providers = new String[] {
+                BilingualVoiceHelper.PROVIDER_AUTO,
+                BilingualVoiceHelper.PROVIDER_GEMINI,
+                BilingualVoiceHelper.PROVIDER_OPENAI,
+                BilingualVoiceHelper.PROVIDER_FREE
+        };
+        for (final String prov : providers) {
+            boolean sel = prov.equals(cfg.voiceToEnProvider);
+            LinearLayout pr = row();
+            pr.setGravity(Gravity.CENTER_VERTICAL);
+            pr.setBackground(sel ? GlassViews.tintedPill(this, theme.accent, 14, 44, 130)
+                    : GlassViews.inputSurface(this, theme, 14));
+            pr.setPadding(dp(11), dp(9), dp(11), dp(9));
+            pr.addView(GlassViews.icon(this, sel ? R.drawable.ic_check_circle : R.drawable.ic_circle_empty,
+                    sel ? theme.accent : theme.textMuted, 18), marginRight(0, 9));
+            LinearLayout pc = col();
+            pc.addView(text(BilingualVoiceHelper.providerLabel(prov), 12.5f, theme.textPrimary, true));
+            pc.addView(text(BilingualVoiceHelper.providerDesc(prov), 11f, theme.textSecondary, false));
+            pr.addView(pc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            pr.setOnClickListener(v -> {
+                cfg.voiceToEnProvider = prov;
+                cfg.save(this);
+                renderActiveTab(false);
+            });
+            GlassViews.attachPressScale(pr);
+            langCard.addView(pr);
+            spacer(langCard, 6);
+        }
+        spacer(langCard, 4);
+
+        LinearLayout dLangRow = row();
+        dLangRow.setGravity(Gravity.CENTER_VERTICAL);
+        dLangRow.addView(text("Default Mic:", 12f, theme.textSecondary, true), marginRight(0, 8));
+        String[] dLangs = new String[] {
+                BilingualVoiceHelper.LANG_AUTO,
+                BilingualVoiceHelper.LANG_TE,
+                BilingualVoiceHelper.LANG_EN
+        };
+        for (int i = 0; i < dLangs.length; i++) {
+            final String dl = dLangs[i];
+            boolean sel = dl.equals(cfg.dictationLangDefault);
+            TextView tv = text(BilingualVoiceHelper.langLabel(dl), 11.5f,
+                    sel ? theme.onAccent : theme.textSecondary, sel);
+            tv.setGravity(Gravity.CENTER);
+            tv.setBackground(sel ? GlassViews.accentPill(this, theme, 12) : GlassViews.inputSurface(this, theme, 12));
+            tv.setPadding(dp(10), dp(7), dp(10), dp(7));
+            tv.setOnClickListener(v -> {
+                cfg.dictationLangDefault = dl;
+                cfg.save(this);
+                renderActiveTab(false);
+            });
+            GlassViews.attachPressScale(tv);
+            dLangRow.addView(tv, weightLp(1f, i == 0 ? 0 : 3, i == 2 ? 0 : 3));
+        }
+        langCard.addView(dLangRow);
+        spacer(langCard, 9);
+
+        LinearLayout keyRow = row();
+        boolean hasGem = cfg.geminiApiKey != null && !cfg.geminiApiKey.trim().isEmpty();
+        boolean hasOai = cfg.openaiApiKey != null && !cfg.openaiApiKey.trim().isEmpty();
+        LinearLayout gemBtn = glassIconBtn(R.drawable.ic_translate, hasGem ? "Gemini Key: Set" : "Set Gemini Key", theme.accent);
+        gemBtn.setOnClickListener(v -> showApiKeyDialog(true));
+        keyRow.addView(gemBtn, weightLp(1f, 0, 4));
+        LinearLayout oaiBtn = glassIconBtn(R.drawable.ic_translate, hasOai ? "OpenAI Key: Set" : "Set OpenAI Key", theme.accentSecondary);
+        oaiBtn.setOnClickListener(v -> showApiKeyDialog(false));
+        keyRow.addView(oaiBtn, weightLp(1f, 4, 0));
+        langCard.addView(keyRow);
+        spacer(langCard, 4);
+        langCard.addView(text("Keys stay private on this device only and are never exported.", 10.5f, theme.textMuted, false));
+        contentContainer.addView(langCard);
+        if (animate) GlassViews.animateEntrance(langCard, animIdx++);
+        spacer(contentContainer, 14);
+
+        // 5.75 DAILY DIARY & PRIVACY LOCK
+        LinearLayout diaryCard = glassCard(24, true);
+        diaryCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        diaryCard.addView(text("Daily Diary & Privacy Lock", 16f, theme.textPrimary, true));
+        spacer(diaryCard, 10);
+        diaryCard.addView(toggleRow("Show Full 24h by Default", "Off = 6 AM–10 PM (64 blocks) • On = 96 blocks",
+                cfg.diaryDefaultFullDay, val -> {
+                    cfg.diaryDefaultFullDay = val;
+                    diaryState.fullDay = val;
+                    cfg.save(this);
+                }));
+        spacer(diaryCard, 8);
+        diaryCard.addView(toggleRow("Lock Diary Tab", "Require PIN or Fingerprint to view Diary",
+                cfg.diaryLockEnabled, val -> {
+                    if (val && !DiaryLockHelper.hasPin(cfg)) {
+                        DiaryLockHelper.showPinDialog(this, theme, "Create 4-Digit Diary PIN",
+                                "Protects your personal diary entries", false, pin -> {
+                                    DiaryLockHelper.setPin(this, cfg, pin);
+                                    toast("Diary Lock enabled");
+                                    renderActiveTab(false);
+                                    return true;
+                                });
+                    } else {
+                        cfg.diaryLockEnabled = val;
+                        if (!val) DiaryLockHelper.markUnlocked();
+                        cfg.save(this);
+                        renderActiveTab(false);
+                    }
+                }));
+        if (cfg.diaryLockEnabled) {
+            spacer(diaryCard, 8);
+            diaryCard.addView(toggleRow("Allow Fingerprint / Device Lock", "Uses Android lock screen verification",
+                    cfg.diaryUseDeviceLock, val -> { cfg.diaryUseDeviceLock = val; cfg.save(this); }));
+            spacer(diaryCard, 8);
+            LinearLayout lockUtil = row();
+            LinearLayout chgPin = glassIconBtn(R.drawable.ic_lock, "Change PIN", theme.accent);
+            chgPin.setOnClickListener(v -> DiaryLockHelper.showPinDialog(this, theme, "New 4-Digit PIN",
+                    "Enter a new PIN for Diary", false, pin -> {
+                        DiaryLockHelper.setPin(this, cfg, pin);
+                        toast("Diary PIN updated");
+                        return true;
+                    }));
+            lockUtil.addView(chgPin, weightLp(1f, 0, 4));
+            LinearLayout autoBtn = glassIconBtn(R.drawable.ic_clock,
+                    "Auto: " + DiaryLockHelper.autoLockLabel(cfg.diaryAutoLockSec), theme.accentSecondary);
+            autoBtn.setOnClickListener(v -> {
+                int[] secs = new int[] {0, 60, 300, -1};
+                String[] lbls = new String[] {"Immediately", "After 1 min", "After 5 min", "On app close"};
+                new AlertDialog.Builder(this)
+                        .setTitle("Auto-Lock Diary")
+                        .setItems(lbls, (d, w) -> {
+                            cfg.diaryAutoLockSec = secs[w];
+                            cfg.save(this);
+                            renderActiveTab(false);
+                        }).show();
+            });
+            lockUtil.addView(autoBtn, weightLp(1f, 4, 0));
+            diaryCard.addView(lockUtil);
+        }
+        contentContainer.addView(diaryCard);
+        if (animate) GlassViews.animateEntrance(diaryCard, animIdx++);
         spacer(contentContainer, 14);
 
         // 6. EXPORT & TRASH
@@ -1378,18 +1607,48 @@ public class MainActivity extends Activity {
         if (animate) GlassViews.animateEntrance(sysCard, animIdx);
         spacer(contentContainer, 14);
 
-        TextView foot = text("HourFlow v4.1.0 • Liquid Glass & Personal Voice Studio", 11.5f, theme.textMuted, false);
+        TextView foot = text("HourFlow v5.0.0 • Liquid Glass, Daily Diary & Bilingual Voice", 11.5f, theme.textMuted, false);
         foot.setGravity(Gravity.CENTER);
         contentContainer.addView(foot);
     }
 
     // ==================== DIALOGS & HELPERS ====================
 
+    private void showApiKeyDialog(final boolean isGemini) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint(isGemini ? "AIza... (from Google AI Studio)" : "sk-... (from OpenAI)");
+        input.setText(isGemini ? cfg.geminiApiKey : cfg.openaiApiKey);
+        input.setPadding(dp(18), dp(14), dp(18), dp(14));
+        new AlertDialog.Builder(this)
+                .setTitle(isGemini ? "Gemini API Key" : "OpenAI API Key")
+                .setMessage("Stored privately on your phone only. Never included in exports or backups.")
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    String k = input.getText().toString().trim();
+                    if (isGemini) cfg.geminiApiKey = k;
+                    else cfg.openaiApiKey = k;
+                    cfg.save(this);
+                    toast(k.isEmpty() ? "API key cleared" : (isGemini ? "Gemini key saved" : "OpenAI key saved"));
+                    renderActiveTab(false);
+                })
+                .setNeutralButton("Clear", (d, w) -> {
+                    if (isGemini) cfg.geminiApiKey = "";
+                    else cfg.openaiApiKey = "";
+                    cfg.save(this);
+                    toast("API key cleared");
+                    renderActiveTab(false);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void openVoiceStudio() {
         new VoiceStudioDialog(this, cfg, theme, new VoiceStudioDialog.Callbacks() {
             @Override
             public void onUpdated() {
-                if (activeTab == 2 || activeTab == 0) renderActiveTab(false);
+                if (activeTab == 3 || activeTab == 0) renderActiveTab(false);
             }
 
             @Override
@@ -1454,7 +1713,7 @@ public class MainActivity extends Activity {
                         StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
                             cfg = AppConfig.load(MainActivity.this);
                             toast(msg);
-                            if (activeTab == 2) renderActiveTab(false);
+                            if (activeTab == 3) renderActiveTab(false);
                         }));
                         renderActiveTab(false);
                     } else {
@@ -1472,6 +1731,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == DiaryLockHelper.REQ_DEVICE_UNLOCK && resultCode == RESULT_OK) {
+            DiaryLockHelper.markUnlocked();
+            if (activeTab == 1) renderActiveTab(false);
+            return;
+        }
         if (requestCode == REQ_PICK_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri treeUri = data.getData();
             try {
@@ -1488,9 +1752,9 @@ public class MainActivity extends Activity {
             StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
                 cfg = AppConfig.load(MainActivity.this);
                 toast(msg);
-                if (activeTab == 2) renderActiveTab(false);
+                if (activeTab == 3) renderActiveTab(false);
             }));
-            if (activeTab == 2) renderActiveTab(false);
+            if (activeTab == 3) renderActiveTab(false);
         } else if (requestCode == REQ_IMPORT_VOICE_CLIP && resultCode == RESULT_OK && data != null && data.getData() != null) {
             Uri audioUri = data.getData();
             String slot = pendingImportSlot;
@@ -1502,7 +1766,7 @@ public class MainActivity extends Activity {
                 boolean ok = VoiceStudioStore.importFromUri(this, slot, audioUri, mime);
                 toast(ok ? "Audio clip imported!" : "Could not import clip (max 12 MB)");
                 if (ok && done != null) done.run();
-                if (activeTab == 2) renderActiveTab(false);
+                if (activeTab == 3) renderActiveTab(false);
             }
         }
     }
@@ -1636,7 +1900,7 @@ public class MainActivity extends Activity {
             pendingMicCallback = null;
             toast("Microphone denied — text notes & checklists still work");
         }
-        if (activeTab == 2) renderActiveTab(false);
+        if (activeTab == 3) renderActiveTab(false);
     }
 
     // ==================== DESIGN SYSTEM HELPERS ====================

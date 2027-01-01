@@ -45,6 +45,7 @@ public class ExportProvider extends ContentProvider {
         if (p.endsWith(".m4a")) return "audio/mp4";
         if (p.endsWith(".csv")) return "text/csv";
         if (p.endsWith(".md")) return "text/markdown";
+        if (p.endsWith(".html") || p.endsWith(".htm")) return "text/html";
         return "text/plain";
     }
 

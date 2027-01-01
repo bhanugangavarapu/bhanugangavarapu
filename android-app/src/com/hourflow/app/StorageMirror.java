@@ -132,6 +132,19 @@ public class StorageMirror {
         });
     }
 
+    public static void syncDiaryYearAsync(final Context ctx, final int year) {
+        final Context appCtx = ctx.getApplicationContext();
+        EXEC.execute(() -> {
+            AppConfig cfg = AppConfig.load(appCtx);
+            if (!cfg.hasCustomStorage()) return;
+            try {
+                writeDiaryDocuments(appCtx, cfg, year);
+                cfg.storageLastSyncMs = System.currentTimeMillis();
+                cfg.save(appCtx);
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private static class SyncResult {
         final boolean ok;
         final String message;
@@ -149,6 +162,9 @@ public class StorageMirror {
         try {
             int audioCount = 0;
             writeNotesDocuments(ctx, cfg);
+            for (Integer yr : DiaryStore.availableYears(ctx)) {
+                writeDiaryDocuments(ctx, cfg, yr);
+            }
             List<NoteItem> items = NoteStore.loadAll(ctx);
             for (NoteItem n : items) {
                 if (!n.isDeleted && n.hasAudio()) {
@@ -163,9 +179,42 @@ public class StorageMirror {
             cfg.save(ctx);
             int noteCount = 0;
             for (NoteItem n : items) if (!n.isDeleted) noteCount++;
-            return new SyncResult(true, "Saved " + noteCount + " notes & " + audioCount + " recordings");
+            return new SyncResult(true, "Saved " + noteCount + " notes, diary & " + audioCount + " recordings");
         } catch (Throwable e) {
             return new SyncResult(false, "Sync failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+        }
+    }
+
+    private static void writeDiaryDocuments(Context ctx, AppConfig cfg, int year) throws Exception {
+        File jf = DiaryStore.yearFile(ctx, year);
+        byte[] jsonBytes = jf.exists() ? readFileBytes(jf) : "[]".getBytes(StandardCharsets.UTF_8);
+        byte[] mdBytes = DiaryStore.exportMarkdown(ctx, year, -1).getBytes(StandardCharsets.UTF_8);
+        String jName = "diary_" + year + ".json";
+        String mName = "HourFlow_Diary_" + year + ".md";
+
+        if (cfg.storageTreeUri != null && !cfg.storageTreeUri.isEmpty()) {
+            ContentResolver cr = ctx.getContentResolver();
+            Uri treeUri = Uri.parse(cfg.storageTreeUri);
+            String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri rootDoc = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId);
+            writeBytes(cr, getOrCreateFile(cr, treeUri, rootId, rootDoc, jName, "application/json"), jsonBytes);
+            writeBytes(cr, getOrCreateFile(cr, treeUri, rootId, rootDoc, mName, "text/markdown"), mdBytes);
+        } else if (cfg.storageCustomPath != null && !cfg.storageCustomPath.isEmpty()) {
+            File dir = new File(cfg.storageCustomPath);
+            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Folder is not writable");
+            try (FileOutputStream fos = new FileOutputStream(new File(dir, jName))) { fos.write(jsonBytes); fos.flush(); }
+            try (FileOutputStream fos = new FileOutputStream(new File(dir, mName))) { fos.write(mdBytes); fos.flush(); }
+        }
+    }
+
+    private static byte[] readFileBytes(File f) {
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] data = new byte[(int) f.length()];
+            int off = 0, n;
+            while (off < data.length && (n = fis.read(data, off, data.length - off)) > 0) off += n;
+            return data;
+        } catch (Throwable ignored) {
+            return "[]".getBytes(StandardCharsets.UTF_8);
         }
     }
 

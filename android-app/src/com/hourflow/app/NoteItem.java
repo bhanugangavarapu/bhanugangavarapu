@@ -57,6 +57,8 @@ public class NoteItem {
     public String title = "";
     public String body = "";
     public String transcript = "";
+    public String originalTeluguText = "";
+    public String transcriptLang = ""; // "en", "te", "mixed"
     public String audioPath = ""; // relative to filesDir, e.g. "audio/<id>.m4a"
     public int audioDurationMs = 0;
     public long audioSizeBytes = 0L;
@@ -190,7 +192,10 @@ public class NoteItem {
         if (dueAtMs > 0L) sb.append("Due: ").append(formatDateTime(dueAtMs)).append("\n");
         if (body != null && !body.trim().isEmpty()) sb.append("\n").append(body.trim()).append("\n");
         if (transcript != null && !transcript.trim().isEmpty()) {
-            sb.append("\nTranscript:\n").append(transcript.trim()).append("\n");
+            sb.append("\nTranscript (EN):\n").append(transcript.trim()).append("\n");
+        }
+        if (originalTeluguText != null && !originalTeluguText.trim().isEmpty()) {
+            sb.append("Original (TE):\n").append(originalTeluguText.trim()).append("\n");
         }
         if (hasAudio()) {
             sb.append("\nVoice Recording: ").append(formatDuration(audioDurationMs)).append("\n");
@@ -211,6 +216,8 @@ public class NoteItem {
         o.put("title", title == null ? "" : title);
         o.put("body", body == null ? "" : body);
         o.put("transcript", transcript == null ? "" : transcript);
+        o.put("originalTeluguText", originalTeluguText == null ? "" : originalTeluguText);
+        o.put("transcriptLang", transcriptLang == null ? "" : transcriptLang);
         o.put("audioPath", audioPath == null ? "" : audioPath);
         o.put("audioDurationMs", audioDurationMs);
         o.put("audioSizeBytes", audioSizeBytes);
@@ -242,6 +249,8 @@ public class NoteItem {
         n.title = o.optString("title", "");
         n.body = o.optString("body", "");
         n.transcript = o.optString("transcript", "");
+        n.originalTeluguText = o.optString("originalTeluguText", "");
+        n.transcriptLang = o.optString("transcriptLang", "");
         n.audioPath = o.optString("audioPath", "");
         n.audioDurationMs = o.optInt("audioDurationMs", 0);
         n.audioSizeBytes = o.optLong("audioSizeBytes", 0L);

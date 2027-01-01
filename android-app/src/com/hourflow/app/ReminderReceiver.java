@@ -86,6 +86,19 @@ public class ReminderReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        Intent diaryIntent = new Intent(ctx, MainActivity.class);
+        diaryIntent.setAction(MainActivity.ACTION_OPEN_DIARY);
+        long prevHourMs = Math.max(0L, nowMs - 3600_000L);
+        java.util.Calendar pCal = java.util.Calendar.getInstance();
+        pCal.setTimeInMillis(prevHourMs);
+        diaryIntent.putExtra(MainActivity.EXTRA_DIARY_DATE, DiaryBlock.keyFromCalendar(pCal));
+        diaryIntent.putExtra(MainActivity.EXTRA_DIARY_SLOT, pCal.get(java.util.Calendar.HOUR_OF_DAY) * 4);
+        diaryIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent diaryPi = PendingIntent.getActivity(
+                ctx, 2006, diaryIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
         Intent snoozeIntent = new Intent(ctx, NotificationActionReceiver.class);
         snoozeIntent.setAction(NotificationActionReceiver.ACTION_SNOOZE);
         PendingIntent snoozePi = PendingIntent.getBroadcast(
@@ -106,8 +119,8 @@ public class ReminderReceiver extends BroadcastReceiver {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(contentPi)
+                .addAction(new Notification.Action.Builder(actionIcon, "Log Hour", diaryPi).build())
                 .addAction(new Notification.Action.Builder(actionIcon, "+ Note", notePi).build())
-                .addAction(new Notification.Action.Builder(actionIcon, "Repeat", repeatPi).build())
                 .addAction(new Notification.Action.Builder(actionIcon, "Snooze " + cfg.snoozeMinutes + "m", snoozePi).build());
 
         try {

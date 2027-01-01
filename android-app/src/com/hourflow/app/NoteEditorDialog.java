@@ -72,6 +72,9 @@ public class NoteEditorDialog {
     private TextView playTimeView;
     private ImageView playIconView;
     private EditText transcriptInput;
+    private EditText originalTeluguInput;
+    private LinearLayout originalTeluguWrap;
+    private String activeDictLang = BilingualVoiceHelper.LANG_AUTO;
     private float playSpeed = 1.0f;
     private boolean userSeeking = false;
 
@@ -205,12 +208,54 @@ public class NoteEditorDialog {
         body.addView(audioSection);
         spacer(body, 12);
 
-        body.addView(sectionLabel("TRANSCRIPT / DICTATION (EDITABLE)"));
+        body.addView(sectionLabel("TRANSCRIPT (ENGLISH • AUTO-TRANSLATES TELUGU)"));
         spacer(body, 5);
-        transcriptInput = inputField("Tap Dictate below to capture speech-to-text…", draft.transcript, 2);
+        transcriptInput = inputField("Speak in English or Telugu — saved in clean English…", draft.transcript, 2);
         body.addView(transcriptInput);
         spacer(body, 6);
-        final LinearLayout dictateBtn = iconBtn(R.drawable.ic_mic, "Dictate Transcript", theme.accent, theme.textPrimary);
+
+        originalTeluguWrap = col();
+        originalTeluguWrap.addView(sectionLabel("ORIGINAL TELUGU TRANSCRIPT"));
+        spacer(originalTeluguWrap, 4);
+        originalTeluguInput = inputField("Original Telugu text is kept here…", draft.originalTeluguText, 2);
+        originalTeluguInput.setTextSize(12f);
+        originalTeluguInput.setTextColor(theme.textSecondary);
+        originalTeluguWrap.addView(originalTeluguInput);
+        spacer(originalTeluguWrap, 6);
+        originalTeluguWrap.setVisibility((draft.originalTeluguText != null && !draft.originalTeluguText.trim().isEmpty())
+                ? View.VISIBLE : View.GONE);
+        body.addView(originalTeluguWrap);
+
+        activeDictLang = AppConfig.load(act).dictationLangDefault;
+        final LinearLayout dictRow = row();
+        dictRow.setGravity(Gravity.CENTER_VERTICAL);
+        final String[] dLangs = new String[] {
+                BilingualVoiceHelper.LANG_AUTO,
+                BilingualVoiceHelper.LANG_TE,
+                BilingualVoiceHelper.LANG_EN
+        };
+        for (final String lg : dLangs) {
+            boolean sel = lg.equals(activeDictLang);
+            TextView pill = text(BilingualVoiceHelper.langLabel(lg), 11f, sel ? theme.onAccent : theme.textSecondary, sel);
+            pill.setBackground(sel ? GlassViews.accentPill(act, theme, 12) : GlassViews.inputSurface(act, theme, 12));
+            pill.setPadding(dp(10), dp(8), dp(10), dp(8));
+            pill.setOnClickListener(v -> {
+                activeDictLang = lg;
+                for (int i = 0; i < 3; i++) {
+                    TextView p = (TextView) dictRow.getChildAt(i);
+                    boolean s = dLangs[i].equals(activeDictLang);
+                    p.setTextColor(s ? theme.onAccent : theme.textSecondary);
+                    p.setBackground(s ? GlassViews.accentPill(act, theme, 12) : GlassViews.inputSurface(act, theme, 12));
+                }
+            });
+            GlassViews.attachPressScale(pill);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.rightMargin = dp(5);
+            dictRow.addView(pill, plp);
+        }
+
+        final LinearLayout dictateBtn = iconBtn(R.drawable.ic_mic, "Dictate → EN", theme.accent, theme.textPrimary);
         dictateBtn.setOnClickListener(v -> {
             if (recorder.isRecording()) {
                 toast("Stop audio recording before dictating transcript");
@@ -222,7 +267,8 @@ public class NoteEditorDialog {
                 startDictation(dictateBtn);
             }
         });
-        body.addView(dictateBtn);
+        dictRow.addView(dictateBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        body.addView(dictRow);
         spacer(body, 12);
 
         body.addView(sectionLabel("CHECKLIST / SUBTASKS"));
@@ -350,6 +396,9 @@ public class NoteEditorDialog {
             draft.title = titleInput.getText().toString().trim();
             draft.body = bodyInput.getText().toString().trim();
             draft.transcript = transcriptInput.getText().toString().trim();
+            if (originalTeluguInput != null) {
+                draft.originalTeluguText = originalTeluguInput.getText().toString().trim();
+            }
             draft.project = projectInput.getText().toString().trim();
             draft.delegateTo = ownerInput.getText().toString().trim();
 
@@ -531,6 +580,31 @@ public class NoteEditorDialog {
                 rebuildAudioSection();
             }), weightLp(1f, 4, 0));
             audioSection.addView(aRow);
+            spacer(audioSection, 7);
+            final LinearLayout convBtn = iconBtn(R.drawable.ic_translate, "Convert Audio → English (EN/TE)", theme.accentSecondary, theme.textPrimary);
+            convBtn.setOnClickListener(v -> {
+                final TextView lbl = (TextView) convBtn.getChildAt(1);
+                lbl.setText("Converting audio to English…");
+                BilingualVoiceHelper.transcribeAudioFileAsync(act, AppConfig.load(act), f, res -> {
+                    lbl.setText("Convert Audio → English (EN/TE)");
+                    if (!res.ok) {
+                        toast(res.errorMessage.isEmpty() ? "Conversion failed" : res.errorMessage);
+                        return;
+                    }
+                    String cur = transcriptInput.getText().toString().trim();
+                    String next = cur.isEmpty() ? res.englishText : cur + "\n" + res.englishText;
+                    transcriptInput.setText(next);
+                    draft.transcript = next;
+                    if (!res.originalTeluguText.isEmpty() && originalTeluguInput != null) {
+                        originalTeluguInput.setText(res.originalTeluguText);
+                        draft.originalTeluguText = res.originalTeluguText;
+                        if (originalTeluguWrap != null) originalTeluguWrap.setVisibility(View.VISIBLE);
+                    }
+                    draft.transcriptLang = res.sourceLang;
+                    toast("Converted via " + res.engineUsed);
+                });
+            });
+            audioSection.addView(convBtn);
             return;
         }
 
@@ -601,61 +675,43 @@ public class NoteEditorDialog {
 
     private void startDictation(final LinearLayout btn) {
         stopDictation();
-        if (!SpeechRecognizer.isRecognitionAvailable(act)) {
-            toast("Speech-to-text unavailable offline. Use Record Voice instead.");
-            return;
-        }
         final TextView label = (TextView) btn.getChildAt(1);
         final ImageView ic = (ImageView) btn.getChildAt(0);
-        try {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(act);
-            speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle params) {
-                    label.setText("Listening… speak now");
+        speechRecognizer = BilingualVoiceHelper.startLiveDictation(act, AppConfig.load(act), activeDictLang,
+                status -> {
+                    label.setText(status);
                     label.setTextColor(theme.danger);
                     ic.setColorFilter(theme.danger);
-                }
-                @Override public void onBeginningOfSpeech() {}
-                @Override public void onRmsChanged(float rmsdB) {}
-                @Override public void onBufferReceived(byte[] buffer) {}
-                @Override public void onEndOfSpeech() { label.setText("Processing…"); }
-                @Override public void onError(int error) {
-                    label.setText("Dictate Transcript");
+                },
+                res -> {
+                    speechRecognizer = null;
+                    label.setText("Dictate → EN");
                     label.setTextColor(theme.textPrimary);
                     ic.setColorFilter(theme.accent);
-                    toast("Dictation unavailable — audio recording works offline");
-                }
-                @Override public void onResults(Bundle results) {
-                    ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (matches != null && !matches.isEmpty()) {
-                        String cur = transcriptInput.getText().toString().trim();
-                        String spoken = matches.get(0);
-                        String next = cur.isEmpty() ? spoken : cur + " " + spoken;
-                        transcriptInput.setText(next);
-                        transcriptInput.setSelection(next.length());
-                        draft.transcript = next;
+                    if (!res.ok) {
+                        toast(res.errorMessage.isEmpty() ? "Dictation unavailable — audio recording works offline" : res.errorMessage);
+                        return;
                     }
-                    label.setText("Dictate Transcript");
-                    label.setTextColor(theme.textPrimary);
-                    ic.setColorFilter(theme.accent);
-                }
-                @Override public void onPartialResults(Bundle partialResults) {}
-                @Override public void onEvent(int eventType, Bundle params) {}
-            });
-            Intent ri = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
-            ri.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your note transcript");
-            speechRecognizer.startListening(ri);
-        } catch (Throwable e) {
-            toast("Unable to start speech-to-text");
-        }
+                    String cur = transcriptInput.getText().toString().trim();
+                    String next = cur.isEmpty() ? res.englishText : cur + " " + res.englishText;
+                    transcriptInput.setText(next);
+                    transcriptInput.setSelection(next.length());
+                    draft.transcript = next;
+                    if (!res.originalTeluguText.isEmpty() && originalTeluguInput != null) {
+                        String curTe = originalTeluguInput.getText().toString().trim();
+                        String nextTe = curTe.isEmpty() ? res.originalTeluguText : curTe + " " + res.originalTeluguText;
+                        originalTeluguInput.setText(nextTe);
+                        draft.originalTeluguText = nextTe;
+                        if (originalTeluguWrap != null) originalTeluguWrap.setVisibility(View.VISIBLE);
+                    }
+                    draft.transcriptLang = res.sourceLang;
+                    if (!res.errorMessage.isEmpty()) toast(res.errorMessage);
+                });
     }
 
     private void stopDictation() {
         if (speechRecognizer != null) {
-            try { speechRecognizer.stopListening(); speechRecognizer.cancel(); speechRecognizer.destroy(); }
-            catch (Throwable ignored) {}
+            BilingualVoiceHelper.stopDictation(speechRecognizer);
             speechRecognizer = null;
         }
     }
