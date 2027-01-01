@@ -1,0 +1,31 @@
+name: hourflow
+description: Beautiful glassmorphic hourly productivity check-in reminder app for Android & iOS.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.3.2
+  intl: ^0.19.0
+  flutter_local_notifications: ^18.0.1
+  flutter_tts: ^4.2.0
+  speech_to_text: ^7.0.0
+  audioplayers: ^6.1.0
+  home_widget: ^0.7.0
+  share_plus: ^10.1.2
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/sounds/
+    - assets/images/app_icon.png

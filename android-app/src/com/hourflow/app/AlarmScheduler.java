@@ -1,0 +1,173 @@
+package com.hourflow.app;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+
+import java.util.Calendar;
+
+public class AlarmScheduler {
+    public static final String ACTION_REMINDER = "com.hourflow.app.ACTION_REMINDER";
+    public static final String ACTION_SNOOZE_FIRE = "com.hourflow.app.ACTION_SNOOZE_FIRE";
+    private static final int REQ_MAIN = 1001;
+    private static final int REQ_SNOOZE = 1002;
+
+    public static long computeNextTriggerMs(AppConfig cfg, long fromMs) {
+        if (!cfg.remindersEnabled) return 0L;
+
+        long baseMs = Math.max(fromMs, cfg.pausedUntilMs);
+        int interval = Math.max(15, cfg.intervalMinutes);
+        int startMin = cfg.startHour * 60 + cfg.startMinute;
+        int endMin = cfg.endHour * 60 + cfg.endMinute;
+        if (endMin <= startMin) endMin = startMin + 60;
+
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(baseMs);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+
+        if (cfg.alignToHour && interval >= 15 && (60 % interval == 0 || interval % 60 == 0)) {
+            if (interval < 60) {
+                int m = cal.get(Calendar.MINUTE);
+                int nextM = ((m / interval) + 1) * interval;
+                cal.set(Calendar.MINUTE, 0);
+                cal.add(Calendar.MINUTE, nextM);
+            } else {
+                int stepHours = Math.max(1, interval / 60);
+                cal.set(Calendar.MINUTE, 0);
+                cal.add(Calendar.HOUR_OF_DAY, 1);
+                // align stepHours relative to startHour
+                int tries = 0;
+                while (tries < 24 && Math.floorMod(cal.get(Calendar.HOUR_OF_DAY) - cfg.startHour, stepHours) != 0) {
+                    cal.add(Calendar.HOUR_OF_DAY, 1);
+                    tries++;
+                }
+            }
+        } else {
+            cal.add(Calendar.MINUTE, interval);
+        }
+
+        if (cal.getTimeInMillis() <= fromMs + 1000L) {
+            cal.add(Calendar.MINUTE, interval);
+        }
+
+        // Advance until day is active & time is within [startMin, endMin]
+        for (int i = 0; i < 14; i++) {
+            int dayOfWeek = cal.get(Calendar.DAY_OF_WEEK);
+            int curMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+            if (!cfg.isDayActive(dayOfWeek) || curMin > endMin) {
+                cal.add(Calendar.DAY_OF_YEAR, 1);
+                cal.set(Calendar.HOUR_OF_DAY, cfg.startHour);
+                cal.set(Calendar.MINUTE, cfg.startMinute);
+                cal.set(Calendar.SECOND, 0);
+                cal.set(Calendar.MILLISECOND, 0);
+                continue;
+            }
+            if (curMin < startMin) {
+                cal.set(Calendar.HOUR_OF_DAY, cfg.startHour);
+                cal.set(Calendar.MINUTE, cfg.startMinute);
+                cal.set(Calendar.SECOND, 0);
+                cal.set(Calendar.MILLISECOND, 0);
+            }
+            if (cal.getTimeInMillis() > baseMs) {
+                return cal.getTimeInMillis();
+            }
+            cal.add(Calendar.MINUTE, interval);
+        }
+        return cal.getTimeInMillis();
+    }
+
+    public static long scheduleNext(Context ctx) {
+        AppConfig cfg = AppConfig.load(ctx);
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return 0L;
+
+        PendingIntent pi = mainPendingIntent(ctx);
+        am.cancel(pi);
+
+        if (!cfg.remindersEnabled) {
+            cfg.nextAlarmMs = 0L;
+            cfg.save(ctx);
+            HourFlowWidgetProvider.updateAll(ctx);
+            return 0L;
+        }
+
+        long now = System.currentTimeMillis();
+        if (cfg.pausedUntilMs > 0L && cfg.pausedUntilMs <= now) {
+            cfg.pausedUntilMs = 0L;
+        }
+
+        long triggerMs = computeNextTriggerMs(cfg, now);
+        cfg.nextAlarmMs = triggerMs;
+        cfg.save(ctx);
+
+        setExactSafe(am, triggerMs, pi);
+        HourFlowWidgetProvider.updateAll(ctx);
+        return triggerMs;
+    }
+
+    public static void scheduleSnooze(Context ctx, int minutes) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        long triggerMs = System.currentTimeMillis() + Math.max(1, minutes) * 60_000L;
+        Intent intent = new Intent(ctx, ReminderReceiver.class);
+        intent.setAction(ACTION_SNOOZE_FIRE);
+        PendingIntent pi = PendingIntent.getBroadcast(
+                ctx, REQ_SNOOZE, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        am.cancel(pi);
+        setExactSafe(am, triggerMs, pi);
+    }
+
+    public static void cancelAll(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) am.cancel(mainPendingIntent(ctx));
+        AppConfig cfg = AppConfig.load(ctx);
+        cfg.nextAlarmMs = 0L;
+        cfg.save(ctx);
+        HourFlowWidgetProvider.updateAll(ctx);
+    }
+
+    private static PendingIntent mainPendingIntent(Context ctx) {
+        Intent intent = new Intent(ctx, ReminderReceiver.class);
+        intent.setAction(ACTION_REMINDER);
+        return PendingIntent.getBroadcast(
+                ctx, REQ_MAIN, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    public static boolean canScheduleExact(Context ctx) {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        return am != null && am.canScheduleExactAlarms();
+    }
+
+    private static void setExactSafe(AlarmManager am, long triggerMs, PendingIntent pi) {
+        try {
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+            }
+        } catch (Throwable se) {
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public static boolean isWithinActiveWindow(AppConfig cfg, long nowMs) {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        if (!cfg.isDayActive(cal.get(Calendar.DAY_OF_WEEK))) return false;
+        int curMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        int startMin = cfg.startHour * 60 + cfg.startMinute;
+        int endMin = cfg.endHour * 60 + cfg.endMinute;
+        return curMin >= startMin && curMin <= endMin;
+    }
+}

@@ -1,0 +1,9 @@
+*.class
+*.jks
+*.keystore
+*.apk
+*.idsig
+android-app/build/
+flutter-app/.dart_tool/
+flutter-app/build/
+.DS_Store
