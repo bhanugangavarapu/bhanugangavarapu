@@ -15,6 +15,8 @@ import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 
+import java.io.File;
+import java.util.Calendar;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -35,8 +37,7 @@ public class TtsHelper {
                     return true;
                 }
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
         return false;
     }
 
@@ -59,7 +60,11 @@ public class TtsHelper {
     }
 
     public static void playAlert(Context ctx, AppConfig cfg, String speechText, boolean forcePlay) {
-        Context appCtx = ctx.getApplicationContext();
+        playAlert(ctx, cfg, speechText, System.currentTimeMillis(), forcePlay);
+    }
+
+    public static void playAlert(Context ctx, AppConfig cfg, String speechText, long timestampMs, boolean forcePlay) {
+        final Context appCtx = ctx.getApplicationContext();
         boolean dnd = !forcePlay && shouldSkipForDnd(appCtx, cfg);
         if (dnd) return;
 
@@ -68,38 +73,69 @@ public class TtsHelper {
                 || AppConfig.POLICY_ALWAYS.equals(cfg.silentPolicy)
                 || !ringerMuted;
 
-        if (cfg.vibrateEnabled) {
-            vibrate(appCtx);
-        }
-
+        if (cfg.vibrateEnabled) vibrate(appCtx);
         if (!allowAudio) return;
 
-        boolean useAlarmStream = AppConfig.POLICY_ALWAYS.equals(cfg.silentPolicy);
-        long delaySpeechMs = 0L;
+        final boolean useAlarmStream = AppConfig.POLICY_ALWAYS.equals(cfg.silentPolicy);
+        final Runnable afterChime = () -> playVoiceForMode(appCtx, cfg, speechText, timestampMs, useAlarmStream, forcePlay);
 
         if (cfg.chimeEnabled) {
-            playChime(appCtx, cfg.chimeSound, useAlarmStream);
-            delaySpeechMs = 1050L;
+            playChimeWithDone(appCtx, cfg.chimeSound, useAlarmStream, afterChime);
+        } else {
+            afterChime.run();
+        }
+    }
+
+    private static void playVoiceForMode(Context appCtx, AppConfig cfg, String speechText,
+                                         long timestampMs, boolean useAlarmStream, boolean forcePlay) {
+        boolean wantVoice = cfg.ttsEnabled || forcePlay;
+        if (!wantVoice) return;
+
+        String mode = cfg.voiceMode == null ? AppConfig.VOICE_MODE_TTS : cfg.voiceMode;
+
+        // 1. Personal Hourly Clock Pack: exact clip for this hour
+        if (AppConfig.VOICE_MODE_CLOCK_PACK.equals(mode)) {
+            Calendar cal = Calendar.getInstance();
+            cal.setTimeInMillis(timestampMs);
+            int hr = cal.get(Calendar.HOUR_OF_DAY);
+            if (VoiceStudioStore.hasHour(appCtx, hr)) {
+                playClipFile(appCtx, VoiceStudioStore.fileForHour(appCtx, hr), useAlarmStream, null);
+                return;
+            }
+            // Fallback to default phrase clip + natural spoken time
+            if (VoiceStudioStore.hasPhrase(appCtx)) {
+                final String naturalTime = VoiceStudioStore.naturalTimePhrase(timestampMs);
+                playClipFile(appCtx, VoiceStudioStore.phraseFile(appCtx), useAlarmStream, () ->
+                        MAIN.postDelayed(() -> speak(appCtx, naturalTime, cfg.ttsRate, cfg.ttsPitch, useAlarmStream), 220L));
+                return;
+            }
         }
 
-        if ((cfg.ttsEnabled || forcePlay) && speechText != null && !speechText.trim().isEmpty()) {
-            MAIN.postDelayed(() -> speak(appCtx, speechText, cfg.ttsRate, cfg.ttsPitch, useAlarmStream), delaySpeechMs);
+        // 2. Shared Personal Clip + Natural Spoken Time
+        if (AppConfig.VOICE_MODE_PHRASE_TIME.equals(mode) && VoiceStudioStore.hasPhrase(appCtx)) {
+            final String naturalTime = VoiceStudioStore.naturalTimePhrase(timestampMs);
+            playClipFile(appCtx, VoiceStudioStore.phraseFile(appCtx), useAlarmStream, () ->
+                    MAIN.postDelayed(() -> speak(appCtx, naturalTime, cfg.ttsRate, cfg.ttsPitch, useAlarmStream), 220L));
+            return;
+        }
+
+        // 3. Fallback / Standard System TTS
+        if (speechText != null && !speechText.trim().isEmpty()) {
+            speak(appCtx, speechText, cfg.ttsRate, cfg.ttsPitch, useAlarmStream);
         }
     }
 
     public static void previewChime(Context ctx, String soundId) {
-        playChime(ctx.getApplicationContext(), soundId, false);
+        playChimeWithDone(ctx.getApplicationContext(), soundId, false, null);
     }
 
-    public static void playChime(Context ctx, String soundId, boolean useAlarmStream) {
+    public static void previewClipFile(Context ctx, File file) {
+        playClipFile(ctx.getApplicationContext(), file, false, null);
+    }
+
+    private static void playChimeWithDone(Context ctx, String soundId, boolean useAlarmStream, final Runnable onDone) {
         try {
-            if (activePlayer != null) {
-                try {
-                    activePlayer.stop();
-                    activePlayer.release();
-                } catch (Exception ignored) {}
-                activePlayer = null;
-            }
+            stopActivePlayer();
             int resId = soundResId(soundId);
             Uri uri = Uri.parse("android.resource://" + ctx.getPackageName() + "/" + resId);
             MediaPlayer mp = new MediaPlayer();
@@ -111,18 +147,72 @@ public class TtsHelper {
             mp.setDataSource(ctx, uri);
             mp.setOnPreparedListener(MediaPlayer::start);
             mp.setOnCompletionListener(player -> {
-                try { player.release(); } catch (Exception ignored) {}
-                if (activePlayer == player) activePlayer = null;
+                releasePlayer(player);
+                if (onDone != null) MAIN.postDelayed(onDone, 120L);
             });
             mp.setOnErrorListener((player, what, extra) -> {
-                try { player.release(); } catch (Exception ignored) {}
-                if (activePlayer == player) activePlayer = null;
+                releasePlayer(player);
+                if (onDone != null) MAIN.post(onDone);
                 return true;
             });
             activePlayer = mp;
             mp.prepareAsync();
         } catch (Throwable ignored) {
+            if (onDone != null) MAIN.post(onDone);
         }
+    }
+
+    public static void playClipFile(Context ctx, File file, boolean useAlarmStream, final Runnable onDone) {
+        if (file == null || !file.exists()) {
+            if (onDone != null) MAIN.post(onDone);
+            return;
+        }
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        final PowerManager.WakeLock wl = pm != null
+                ? pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hourflow:voiceclip")
+                : null;
+        if (wl != null) {
+            try { wl.acquire(35_000L); } catch (Throwable ignored) {}
+        }
+        try {
+            stopActivePlayer();
+            MediaPlayer mp = new MediaPlayer();
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(useAlarmStream ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build();
+            mp.setAudioAttributes(attrs);
+            mp.setDataSource(file.getAbsolutePath());
+            mp.setOnPreparedListener(MediaPlayer::start);
+            mp.setOnCompletionListener(player -> {
+                releasePlayer(player);
+                releaseWake(wl);
+                if (onDone != null) MAIN.post(onDone);
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                releasePlayer(player);
+                releaseWake(wl);
+                if (onDone != null) MAIN.post(onDone);
+                return true;
+            });
+            activePlayer = mp;
+            mp.prepareAsync();
+        } catch (Throwable ignored) {
+            releaseWake(wl);
+            if (onDone != null) MAIN.post(onDone);
+        }
+    }
+
+    private static void stopActivePlayer() {
+        if (activePlayer != null) {
+            try { activePlayer.stop(); activePlayer.release(); } catch (Throwable ignored) {}
+            activePlayer = null;
+        }
+    }
+
+    private static void releasePlayer(MediaPlayer player) {
+        try { player.release(); } catch (Throwable ignored) {}
+        if (activePlayer == player) activePlayer = null;
     }
 
     public static void speak(Context ctx, String text, float rate, float pitch, boolean useAlarmStream) {
@@ -199,7 +289,6 @@ public class TtsHelper {
                     v.vibrate(pattern, -1);
                 }
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
     }
 }

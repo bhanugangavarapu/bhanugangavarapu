@@ -32,7 +32,7 @@ public class ReminderReceiver extends BroadcastReceiver {
 
         String spoken = cfg.buildSpeechText(now, ctx);
         showReminderNotification(ctx, cfg, now, spoken, false);
-        TtsHelper.playAlert(ctx, cfg, spoken, false);
+        TtsHelper.playAlert(ctx, cfg, spoken, now, false);
         HourFlowWidgetProvider.updateAll(ctx);
     }
 

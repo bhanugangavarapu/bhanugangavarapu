@@ -1,12 +1,16 @@
-# HourFlow v4.0.0 — Liquid Glass Edition
+# HourFlow v4.1.0 — Liquid Glass & Personal Voice Studio
 
-A modern **2026/2027 Liquid Glass** spoken time reminder, voice note (`.m4a`), and actionable task app for Android. Features 6 bespoke refractive wallpaper themes, 22 uniform vector icons, smooth spring animations, zero keyboard overlap, and custom folder mirroring.
+A modern **2026/2027 Liquid Glass** spoken time reminder, personal human voice studio, voice note (`.m4a`), and actionable task app for Android. Record or import your own real voice clips for warm, natural, 100% offline hourly reminders alongside 6 bespoke refractive wallpaper themes, 22 uniform vector icons, smooth spring animations, zero keyboard overlap, and custom folder mirroring.
 
 ## Direct Download
-- **Latest APK (`v4.0.0`, 1.2 MB):** [HourFlow-v4.0.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v4.0.0.apk)
-- **Release page:** [HourFlow v4.0.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v4.0.0)
+- **Latest APK (`v4.1.0`, 1.2 MB):** [HourFlow-v4.1.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v4.1.0.apk)
+- **Release page:** [HourFlow v4.1.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v4.1.0)
 
 ## Features
+- **Personal Voice Studio (New in `v4.1.0`)**
+  - Record your own real voice (`.m4a`, AAC-LC 48 kbps mono, up to 30 sec per clip) or import custom audio files (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.aac`, max 12 MB) — **100% offline, any language or accent**
+  - 3 selectable voice modes in **Settings → Personal Voice Studio**: **System Voice (TTS)**, **My Clip + Time** (default clip followed by natural spoken time), and **My Hourly Clips** (guided clip for every active hour `startHour..endHour`, with graceful fallback)
+  - Live progress tracker, guided phrase suggestions, `Play` / `Re-record` / `Import` / `Delete` controls, and automatic wake-lock playback
 - **Spoken Time Reminders**
   - Custom spoken text with live preview + `{time}`, `{hour}`, `{day}`, `{task_count}`, `{top_task}` tokens (auto-prepends `"It is <time>."` if omitted)
   - Voice **Speed** & **Pitch**, 4 bundled gentle chimes, vibration, Silent/DND policy

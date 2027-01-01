@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF_PERM = 501;
     private static final int REQ_AUDIO_PERM = 502;
     private static final int REQ_PICK_FOLDER = 503;
+    private static final int REQ_IMPORT_VOICE_CLIP = 504;
 
     private AppConfig cfg;
     private ThemePalette theme;
@@ -91,6 +92,8 @@ public class MainActivity extends Activity {
     private NoteItem lastTrashed;
 
     private Runnable pendingMicCallback;
+    private String pendingImportSlot;
+    private Runnable pendingImportCallback;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override
@@ -482,7 +485,10 @@ public class MainActivity extends Activity {
         LinearLayout qHdr = row();
         qHdr.setGravity(Gravity.CENTER_VERTICAL);
         qHdr.addView(GlassViews.icon(this, R.drawable.ic_volume, theme.accent, 14), marginRight(0, 6));
-        TextView qLbl = text("SPOKEN ANNOUNCEMENT", 9.5f, theme.textMuted, true);
+        String qLabelText = AppConfig.VOICE_MODE_CLOCK_PACK.equals(cfg.voiceMode) ? "VOICE • MY HOURLY CLIPS"
+                : AppConfig.VOICE_MODE_PHRASE_TIME.equals(cfg.voiceMode) ? "VOICE • MY CLIP + TIME"
+                : "SPOKEN ANNOUNCEMENT";
+        TextView qLbl = text(qLabelText, 9.5f, theme.textMuted, true);
         qLbl.setLetterSpacing(0.10f);
         qHdr.addView(qLbl);
         quoteBox.addView(qHdr);
@@ -1152,6 +1158,68 @@ public class MainActivity extends Activity {
         if (animate) GlassViews.animateEntrance(schedCard, animIdx++);
         spacer(contentContainer, 14);
 
+        // 3.5 PERSONAL VOICE STUDIO (Proposal 4 — Record your real voice!)
+        LinearLayout vsCard = glassCard(24, true);
+        vsCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        vsCard.addView(text("Personal Voice Studio", 16f, theme.textPrimary, true));
+        spacer(vsCard, 3);
+        vsCard.addView(text("Use your own real voice (or import audio clips) for warm, natural reminders — 100% offline.", 12f, theme.textSecondary, false));
+        spacer(vsCard, 10);
+
+        String[] vModes = new String[] {
+                AppConfig.VOICE_MODE_TTS,
+                AppConfig.VOICE_MODE_PHRASE_TIME,
+                AppConfig.VOICE_MODE_CLOCK_PACK
+        };
+        for (String vm : vModes) {
+            boolean sel = vm.equals(cfg.voiceMode);
+            LinearLayout vmRow = row();
+            vmRow.setGravity(Gravity.CENTER_VERTICAL);
+            vmRow.setBackground(sel ? GlassViews.tintedPill(this, theme.accent, 16, 46, 140)
+                    : GlassViews.inputSurface(this, theme, 16));
+            vmRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+            vmRow.addView(GlassViews.icon(this, sel ? R.drawable.ic_check_circle : R.drawable.ic_circle_empty,
+                    sel ? theme.accent : theme.textMuted, 20), marginRight(0, 10));
+            LinearLayout vc = col();
+            vc.addView(text(AppConfig.voiceModeLabel(vm), 13f, theme.textPrimary, true));
+            vc.addView(text(AppConfig.voiceModeDesc(vm), 11.5f, theme.textSecondary, false));
+            vmRow.addView(vc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            vmRow.setOnClickListener(v -> {
+                cfg.voiceMode = vm;
+                cfg.save(this);
+                renderActiveTab(false);
+            });
+            GlassViews.attachPressScale(vmRow);
+            vsCard.addView(vmRow);
+            spacer(vsCard, 6);
+        }
+        spacer(vsCard, 6);
+
+        int recCount = VoiceStudioStore.countRecordedInWindow(this, cfg);
+        int totHrs = VoiceStudioStore.totalWindowHours(cfg);
+        boolean hasDef = VoiceStudioStore.hasPhrase(this);
+        String packStatus = recCount + "/" + totHrs + " hourly clips"
+                + (hasDef ? "  •  Default clip ready" : "  •  No default clip yet");
+        vsCard.addView(text(packStatus, 11.5f, theme.accent, true));
+        spacer(vsCard, 8);
+
+        LinearLayout vsBtns = row();
+        LinearLayout openStudio = solidIconBtn(R.drawable.ic_mic, "Open Voice Studio");
+        openStudio.setOnClickListener(v -> openVoiceStudio());
+        vsBtns.addView(openStudio, weightLp(1.25f, 0, 4));
+        LinearLayout prevStudio = glassIconBtn(R.drawable.ic_play, "Preview", theme.accent);
+        prevStudio.setOnClickListener(v -> {
+            long cur = System.currentTimeMillis();
+            TtsHelper.playAlert(this, cfg, cfg.buildSpeechText(cur, this), cur, true);
+            toast("Playing " + AppConfig.voiceModeLabel(cfg.voiceMode) + "…");
+        });
+        vsBtns.addView(prevStudio, weightLp(0.85f, 4, 0));
+        vsCard.addView(vsBtns);
+
+        contentContainer.addView(vsCard);
+        if (animate) GlassViews.animateEntrance(vsCard, animIdx++);
+        spacer(contentContainer, 14);
+
         // 4. SOUND, CHIME & SILENT MODE
         LinearLayout alertCard = glassCard(24, true);
         alertCard.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -1310,12 +1378,48 @@ public class MainActivity extends Activity {
         if (animate) GlassViews.animateEntrance(sysCard, animIdx);
         spacer(contentContainer, 14);
 
-        TextView foot = text("HourFlow v4.0.0 • Liquid Glass Edition", 11.5f, theme.textMuted, false);
+        TextView foot = text("HourFlow v4.1.0 • Liquid Glass & Personal Voice Studio", 11.5f, theme.textMuted, false);
         foot.setGravity(Gravity.CENTER);
         contentContainer.addView(foot);
     }
 
     // ==================== DIALOGS & HELPERS ====================
+
+    private void openVoiceStudio() {
+        new VoiceStudioDialog(this, cfg, theme, new VoiceStudioDialog.Callbacks() {
+            @Override
+            public void onUpdated() {
+                if (activeTab == 2 || activeTab == 0) renderActiveTab(false);
+            }
+
+            @Override
+            public boolean hasMicPermission() {
+                return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            }
+
+            @Override
+            public void onRequestMicPermission(Runnable onGranted) {
+                pendingMicCallback = onGranted;
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+            }
+
+            @Override
+            public void onRequestImportAudio(String slot, Runnable onImported) {
+                pendingImportSlot = slot;
+                pendingImportCallback = onImported;
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("audio/*");
+                    startActivityForResult(i, REQ_IMPORT_VOICE_CLIP);
+                } catch (Throwable e) {
+                    pendingImportSlot = null;
+                    pendingImportCallback = null;
+                    toast("Audio picker unavailable on this device");
+                }
+            }
+        }).show();
+    }
 
     private void launchFolderPicker() {
         try {
@@ -1387,6 +1491,19 @@ public class MainActivity extends Activity {
                 if (activeTab == 2) renderActiveTab(false);
             }));
             if (activeTab == 2) renderActiveTab(false);
+        } else if (requestCode == REQ_IMPORT_VOICE_CLIP && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri audioUri = data.getData();
+            String slot = pendingImportSlot;
+            Runnable done = pendingImportCallback;
+            pendingImportSlot = null;
+            pendingImportCallback = null;
+            if (slot != null) {
+                String mime = getContentResolver().getType(audioUri);
+                boolean ok = VoiceStudioStore.importFromUri(this, slot, audioUri, mime);
+                toast(ok ? "Audio clip imported!" : "Could not import clip (max 12 MB)");
+                if (ok && done != null) done.run();
+                if (activeTab == 2) renderActiveTab(false);
+            }
         }
     }
 

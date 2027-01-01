@@ -14,6 +14,10 @@ public class AppConfig {
     public static final String POLICY_ALWAYS = "always";
     public static final String POLICY_ADAPTIVE = "adaptive";
 
+    public static final String VOICE_MODE_TTS = "tts";
+    public static final String VOICE_MODE_PHRASE_TIME = "phrase_plus_time";
+    public static final String VOICE_MODE_CLOCK_PACK = "clock_pack";
+
     public static final String[] CHIME_IDS = new String[] {
             "crystal", "marimba", "bowl", "ping"
     };
@@ -42,6 +46,7 @@ public class AppConfig {
     public boolean chimeEnabled = true;
     public String chimeSound = "crystal";
     public boolean ttsEnabled = true;
+    public String voiceMode = VOICE_MODE_TTS;
     public String ttsTemplate = "It is {time}.";
     public float ttsRate = 0.96f;
     public float ttsPitch = 1.0f;
@@ -73,6 +78,7 @@ public class AppConfig {
         c.chimeEnabled = p.getBoolean("chimeEnabled", true);
         c.chimeSound = p.getString("chimeSound", "crystal");
         c.ttsEnabled = p.getBoolean("ttsEnabled", true);
+        c.voiceMode = p.getString("voiceMode", VOICE_MODE_TTS);
         String savedTpl = p.getString("ttsTemplate", "It is {time}.");
         // Clean up legacy check-in default prompt when upgrading from v1
         if (savedTpl != null && savedTpl.contains("Quick check-in: what are you working on?")) {
@@ -90,6 +96,18 @@ public class AppConfig {
         c.storageDisplayPath = p.getString("storageDisplayPath", "");
         c.storageLastSyncMs = p.getLong("storageLastSyncMs", 0L);
         return c;
+    }
+
+    public static String voiceModeLabel(String mode) {
+        if (VOICE_MODE_CLOCK_PACK.equals(mode)) return "My Hourly Clips";
+        if (VOICE_MODE_PHRASE_TIME.equals(mode)) return "My Clip + Time";
+        return "System Voice (TTS)";
+    }
+
+    public static String voiceModeDesc(String mode) {
+        if (VOICE_MODE_CLOCK_PACK.equals(mode)) return "Plays your recorded clip for each hour (fallback to default)";
+        if (VOICE_MODE_PHRASE_TIME.equals(mode)) return "Plays your personal clip, then speaks the natural time";
+        return "Uses your phone's built-in Text-to-Speech voice";
     }
 
     public boolean hasCustomStorage() {
@@ -118,6 +136,7 @@ public class AppConfig {
                 .putBoolean("chimeEnabled", chimeEnabled)
                 .putString("chimeSound", chimeSound)
                 .putBoolean("ttsEnabled", ttsEnabled)
+                .putString("voiceMode", voiceMode == null ? VOICE_MODE_TTS : voiceMode)
                 .putString("ttsTemplate", ttsTemplate)
                 .putFloat("ttsRate", ttsRate)
                 .putFloat("ttsPitch", ttsPitch)
