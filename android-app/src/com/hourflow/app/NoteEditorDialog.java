@@ -7,6 +7,7 @@ import android.app.Dialog;
 import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -18,12 +19,16 @@ import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -57,6 +62,7 @@ public class NoteEditorDialog {
     private AudioManager.OnAudioFocusChangeListener focusListener;
 
     private Dialog dialog;
+    private ScrollView formScroll;
     private LinearLayout audioSection;
     private LinearLayout checklistSection;
     private LinearLayout taskSection;
@@ -64,7 +70,7 @@ public class NoteEditorDialog {
     private View ampBar;
     private SeekBar seekBar;
     private TextView playTimeView;
-    private TextView playBtnView;
+    private ImageView playIconView;
     private EditText transcriptInput;
     private float playSpeed = 1.0f;
     private boolean userSeeking = false;
@@ -79,17 +85,19 @@ public class NoteEditorDialog {
                 return;
             }
             if (recTimerView != null) {
-                recTimerView.setText((recorder.isPaused() ? "⏸ " : "● ")
+                recTimerView.setText((recorder.isPaused() ? "Paused  " : "Recording  ")
                         + NoteItem.formatDuration(elapsed) + " / 5:00");
             }
             if (ampBar != null) {
                 int amp = recorder.maxAmplitude();
                 float frac = Math.min(1f, amp / 22000f);
                 ViewGroup.LayoutParams lp = ampBar.getLayoutParams();
-                lp.width = Math.max(dp(12), Math.round(dp(180) * Math.max(0.08f, frac)));
+                int parentW = ((View) ampBar.getParent()).getWidth();
+                int maxW = Math.max(dp(120), parentW - dp(8));
+                lp.width = Math.max(dp(12), Math.round(maxW * Math.max(0.08f, frac)));
                 ampBar.setLayoutParams(lp);
             }
-            handler.postDelayed(this, 180L);
+            handler.postDelayed(this, 160L);
         }
     };
 
@@ -106,7 +114,7 @@ public class NoteEditorDialog {
             if (playTimeView != null) {
                 playTimeView.setText(NoteItem.formatDuration(pos) + " / " + NoteItem.formatDuration(dur));
             }
-            handler.postDelayed(this, 200L);
+            handler.postDelayed(this, 180L);
         }
     };
 
@@ -121,23 +129,20 @@ public class NoteEditorDialog {
     }
 
     private static NoteItem cloneItem(NoteItem src) {
-        try {
-            return NoteItem.fromJson(src.toJson());
-        } catch (Throwable ignored) {
-            return src;
-        }
+        try { return NoteItem.fromJson(src.toJson()); }
+        catch (Throwable ignored) { return src; }
     }
 
     public void show() {
         dialog = new Dialog(act);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        LinearLayout outer = col();
+        final LinearLayout outer = col();
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[] {
-                        ThemePalette.withAlpha(theme.bgBase, 248),
-                        ThemePalette.withAlpha(theme.orb2, theme.isLight ? 238 : 225)
+                        ThemePalette.withAlpha(theme.bgBase, 250),
+                        ThemePalette.withAlpha(theme.glassStrong, 248)
                 }
         );
         bg.setCornerRadius(dpf(26));
@@ -145,67 +150,70 @@ public class NoteEditorDialog {
         outer.setBackground(bg);
         outer.setPadding(dp(18), dp(16), dp(18), dp(16));
 
-        // Header bar
+        // Header bar with crisp vector icons
         LinearLayout hdr = row();
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.addView(text(isExisting ? "Edit Note / Task" : "New Note / Task", 19f, theme.textPrimary, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView hTitle = text(isExisting ? "Edit Note / Task" : "New Note / Task", 18.5f, theme.textPrimary, true);
+        hTitle.setMaxLines(1);
+        hTitle.setEllipsize(TextUtils.TruncateAt.END);
+        hdr.addView(hTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        final TextView pinBtn = text(draft.isPinned ? "★" : "☆", 19f,
-                draft.isPinned ? theme.warning : theme.textMuted, true);
-        pinBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        final ImageView pinBtn = GlassViews.icon(act,
+                draft.isPinned ? R.drawable.ic_pin_filled : R.drawable.ic_pin,
+                draft.isPinned ? theme.warning : theme.textMuted, 22);
+        pinBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        pinBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         pinBtn.setOnClickListener(v -> {
             draft.isPinned = !draft.isPinned;
-            pinBtn.setText(draft.isPinned ? "★" : "☆");
-            pinBtn.setTextColor(draft.isPinned ? theme.warning : theme.textMuted);
+            pinBtn.setImageResource(draft.isPinned ? R.drawable.ic_pin_filled : R.drawable.ic_pin);
+            pinBtn.setColorFilter(draft.isPinned ? theme.warning : theme.textMuted);
         });
+        GlassViews.attachPressScale(pinBtn);
         hdr.addView(pinBtn);
 
-        TextView closeX = text("✕", 18f, theme.textSecondary, true);
-        closeX.setPadding(dp(10), dp(4), dp(2), dp(4));
-        closeX.setOnClickListener(v -> dismissClean());
-        hdr.addView(closeX);
+        ImageView closeBtn = GlassViews.icon(act, R.drawable.ic_close, theme.textSecondary, 22);
+        closeBtn.setPadding(dp(9), dp(9), dp(9), dp(9));
+        closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        closeBtn.setOnClickListener(v -> dismissClean());
+        GlassViews.attachPressScale(closeBtn);
+        hdr.addView(closeBtn);
+
         outer.addView(hdr);
         spacer(outer, 10);
 
-        // Scrollable form body
-        ScrollView sv = new ScrollView(act);
-        sv.setVerticalScrollBarEnabled(false);
+        // Scrollable form body (dynamically resized when keyboard opens so nothing overlaps!)
+        formScroll = new ScrollView(act);
+        formScroll.setVerticalScrollBarEnabled(false);
+        formScroll.setClipToPadding(false);
         LinearLayout body = col();
 
-        // Title
         final EditText titleInput = inputField("Title (optional)", draft.title, 1);
         titleInput.setTextSize(15.5f);
         titleInput.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        titleInput.setSingleLine(true);
         body.addView(titleInput);
         spacer(body, 8);
 
-        // Note body
         final EditText bodyInput = inputField("Write note, meeting points, or action items…", draft.body, 3);
         body.addView(bodyInput);
         spacer(body, 12);
 
-        // AUDIO RECORD / PLAYER SECTION
         audioSection = col();
-        audioSection.setBackground(GlassViews.tintedPill(act, theme.textPrimary, 16, theme.isLight ? 16 : 22, 42));
-        audioSection.setPadding(dp(12), dp(11), dp(12), dp(11));
+        audioSection.setBackground(GlassViews.tintedPill(act, theme.accent, 18, theme.isLight ? 24 : 26, 75));
+        audioSection.setPadding(dp(12), dp(12), dp(12), dp(12));
         rebuildAudioSection();
         body.addView(audioSection);
-        spacer(body, 10);
+        spacer(body, 12);
 
-        // TRANSCRIPT SECTION (editable STT, separate from MediaRecorder to avoid mic contention!)
-        body.addView(text("TRANSCRIPT / DICTATION (EDITABLE)", 9.5f, theme.textMuted, true));
+        body.addView(sectionLabel("TRANSCRIPT / DICTATION (EDITABLE)"));
         spacer(body, 5);
-        transcriptInput = inputField("Tap 'Dictate' to capture speech-to-text, or edit here…", draft.transcript, 2);
+        transcriptInput = inputField("Tap Dictate below to capture speech-to-text…", draft.transcript, 2);
         body.addView(transcriptInput);
         spacer(body, 6);
-        final TextView dictateBtn = text("🎙 Dictate Transcript (Speech-to-Text)", 12f, theme.accent, true);
-        dictateBtn.setGravity(Gravity.CENTER);
-        dictateBtn.setBackground(GlassViews.tintedPill(act, theme.accent, 14, 34, 95));
-        dictateBtn.setPadding(dp(12), dp(9), dp(12), dp(9));
+        final LinearLayout dictateBtn = iconBtn(R.drawable.ic_mic, "Dictate Transcript", theme.accent, theme.textPrimary);
         dictateBtn.setOnClickListener(v -> {
             if (recorder.isRecording()) {
-                toast("Stop voice recording first before dictating transcript");
+                toast("Stop audio recording before dictating transcript");
                 return;
             }
             if (!cb.hasMicPermission()) {
@@ -217,16 +225,14 @@ public class NoteEditorDialog {
         body.addView(dictateBtn);
         spacer(body, 12);
 
-        // CHECKLIST / SUBTASKS SECTION
-        body.addView(text("CHECKLIST / SUBTASKS", 9.5f, theme.textMuted, true));
+        body.addView(sectionLabel("CHECKLIST / SUBTASKS"));
         spacer(body, 6);
         checklistSection = col();
         rebuildChecklist();
         body.addView(checklistSection);
         spacer(body, 12);
 
-        // CATEGORY TAGS
-        body.addView(text("TAG / CATEGORY", 9.5f, theme.textMuted, true));
+        body.addView(sectionLabel("TAG / CATEGORY"));
         spacer(body, 6);
         HorizontalScrollView chsv = new HorizontalScrollView(act);
         chsv.setHorizontalScrollBarEnabled(false);
@@ -237,15 +243,14 @@ public class NoteEditorDialog {
             for (String c : NoteItem.CATEGORIES) {
                 boolean sel = c.equals(draft.category);
                 int cc = NoteItem.categoryColor(c);
-                TextView p = text(c, 11.5f, sel ? theme.textPrimary : theme.textSecondary, sel);
-                p.setBackground(sel ? GlassViews.tintedPill(act, cc, 16, 75, 190)
-                        : GlassViews.tintedPill(act, theme.textPrimary, 16, 18, 36));
-                p.setPadding(dp(12), dp(7), dp(12), dp(7));
-                p.setOnClickListener(v -> {
-                    draft.category = c;
-                    refreshCats[0].run();
-                });
-                catRow.addView(p, marginRight(6));
+                TextView p = text(c, 12f, sel ? theme.textPrimary : theme.textSecondary, sel);
+                p.setMaxLines(1);
+                p.setBackground(sel ? GlassViews.tintedPill(act, cc, 16, 86, 210)
+                        : GlassViews.inputSurface(act, theme, 16));
+                p.setPadding(dp(13), dp(8), dp(13), dp(8));
+                p.setOnClickListener(v -> { draft.category = c; refreshCats[0].run(); });
+                GlassViews.attachPressScale(p);
+                catRow.addView(p, marginRight(7));
             }
         };
         refreshCats[0].run();
@@ -253,21 +258,22 @@ public class NoteEditorDialog {
         body.addView(chsv);
         spacer(body, 12);
 
-        // MAKE ACTIONABLE TASK TOGGLE
+        // Actionable Task switch
         final LinearLayout taskToggle = row();
         taskToggle.setGravity(Gravity.CENTER_VERTICAL);
-        taskToggle.setBackground(GlassViews.tintedPill(act, theme.accent, 16, 30, 80));
-        taskToggle.setPadding(dp(12), dp(10), dp(12), dp(10));
+        taskToggle.setBackground(GlassViews.tintedPill(act, theme.accent, 16, theme.isLight ? 24 : 32, 85));
+        taskToggle.setPadding(dp(12), dp(11), dp(12), dp(11));
         LinearLayout tCol = col();
         tCol.addView(text("Actionable Task", 13.5f, theme.textPrimary, true));
-        tCol.addView(text("Enable status, priority, due date & follow-up alarm", 11f, theme.textSecondary, false));
+        tCol.addView(text("Status, priority, due date & alarm", 11.5f, theme.textSecondary, false));
         taskToggle.addView(tCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final TextView tPill = text(draft.isTask ? "ON" : "OFF", 11f,
                 draft.isTask ? theme.onAccent : theme.textSecondary, true);
         tPill.setBackground(draft.isTask ? GlassViews.accentPill(act, theme, 14)
-                : GlassViews.tintedPill(act, theme.textPrimary, 14, 18, 42));
-        tPill.setPadding(dp(13), dp(5), dp(13), dp(5));
+                : GlassViews.inputSurface(act, theme, 14));
+        tPill.setPadding(dp(14), dp(6), dp(14), dp(6));
         taskToggle.addView(tPill);
+        GlassViews.attachPressScale(taskToggle);
         body.addView(taskToggle);
         spacer(body, 8);
 
@@ -281,63 +287,66 @@ public class NoteEditorDialog {
             tPill.setText(draft.isTask ? "ON" : "OFF");
             tPill.setTextColor(draft.isTask ? theme.onAccent : theme.textSecondary);
             tPill.setBackground(draft.isTask ? GlassViews.accentPill(act, theme, 14)
-                    : GlassViews.tintedPill(act, theme.textPrimary, 14, 18, 42));
+                    : GlassViews.inputSurface(act, theme, 14));
             taskSection.setVisibility(draft.isTask ? View.VISIBLE : View.GONE);
         });
         spacer(body, 10);
 
-        // Project & Delegate fields
         LinearLayout metaRow = row();
         final EditText projectInput = inputField("Project / Meeting", draft.project, 1);
+        projectInput.setSingleLine(true);
         final EditText ownerInput = inputField("Owner / Delegate", draft.delegateTo, 1);
+        ownerInput.setSingleLine(true);
         metaRow.addView(projectInput, weightLp(1f, 0, 4));
         metaRow.addView(ownerInput, weightLp(1f, 4, 0));
         body.addView(metaRow);
         spacer(body, 10);
 
-        // Secondary actions for existing notes (Share / Archive / Trash)
         if (isExisting) {
             LinearLayout utilRow = row();
-            utilRow.addView(miniBtn("Share", theme.accent, () -> {
+            LinearLayout shareB = iconBtn(R.drawable.ic_share, "Share", theme.accent, theme.textPrimary);
+            shareB.setOnClickListener(v -> {
                 draft.title = titleInput.getText().toString().trim();
                 draft.body = bodyInput.getText().toString().trim();
                 draft.transcript = transcriptInput.getText().toString().trim();
                 draft.project = projectInput.getText().toString().trim();
                 draft.delegateTo = ownerInput.getText().toString().trim();
                 showShareOptions();
-            }), weightLp(1f, 0, 4));
-            utilRow.addView(miniBtn(draft.isArchived ? "Unarchive" : "Archive", theme.textSecondary, () -> {
+            });
+            utilRow.addView(shareB, weightLp(1f, 0, 4));
+
+            TextView archB = miniBtn(draft.isArchived ? "Unarchive" : "Archive", theme.textSecondary, () -> {
                 draft.isArchived = !draft.isArchived;
                 NoteStore.upsert(act, draft);
                 AlarmScheduler.scheduleTaskAlarm(act, draft);
                 dismissClean();
                 cb.onSaved(draft);
-                toast(draft.isArchived ? "Archived" : "Restored to active");
-            }), weightLp(1f, 4, 4));
-            utilRow.addView(miniBtn("Trash", theme.danger, () -> {
+                toast(draft.isArchived ? "Archived" : "Restored");
+            });
+            utilRow.addView(archB, weightLp(1f, 4, 4));
+
+            LinearLayout delB = iconBtn(R.drawable.ic_trash, "Trash", theme.danger, theme.textPrimary);
+            delB.setOnClickListener(v -> {
                 NoteStore.softDelete(act, draft.id);
                 dismissClean();
                 cb.onDeleted(draft);
-            }), weightLp(1f, 4, 0));
+            });
+            utilRow.addView(delB, weightLp(1f, 4, 0));
             body.addView(utilRow);
         }
 
-        sv.addView(body);
-        int maxH = Math.round(act.getResources().getDisplayMetrics().heightPixels * 0.68f);
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, maxH);
-        outer.addView(sv, svLp);
+        formScroll.addView(body);
+        int initMaxH = Math.round(act.getResources().getDisplayMetrics().heightPixels * 0.62f);
+        outer.addView(formScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, initMaxH));
         spacer(outer, 12);
 
-        // Save button
         TextView saveBtn = text(isExisting ? "Save Changes" : "Save Note / Task", 14.5f, theme.onAccent, true);
         saveBtn.setGravity(Gravity.CENTER);
         saveBtn.setBackground(GlassViews.accentPill(act, theme, 22));
-        saveBtn.setPadding(dp(18), dp(13), dp(18), dp(13));
+        saveBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
         saveBtn.setOnClickListener(v -> {
-            if (recorder.isRecording()) {
-                finishRecording(false);
-            }
+            if (recorder.isRecording()) finishRecording(false);
             draft.title = titleInput.getText().toString().trim();
             draft.body = bodyInput.getText().toString().trim();
             draft.transcript = transcriptInput.getText().toString().trim();
@@ -349,7 +358,6 @@ public class NoteEditorDialog {
                 toast("Add text, a checklist item, or a voice clip first");
                 return;
             }
-
             NoteStore.upsert(act, draft);
             AlarmScheduler.scheduleTaskAlarm(act, draft);
             HourFlowWidgetProvider.updateAll(act);
@@ -357,36 +365,66 @@ public class NoteEditorDialog {
             cb.onSaved(draft);
             toast(draft.isTask ? "Task saved" : "Note saved");
         });
+        GlassViews.attachPressScale(saveBtn);
         outer.addView(saveBtn);
 
         dialog.setContentView(outer);
         dialog.setOnDismissListener(d -> cleanupMedia());
+
+        // Dynamic keyboard height listener so dialog NEVER hides behind the keyboard
+        outer.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            if (dialog == null || !dialog.isShowing() || formScroll == null) return;
+            Rect r = new Rect();
+            outer.getWindowVisibleDisplayFrame(r);
+            int availH = r.height() - dp(156); // reserve header + Save button + breathing margin
+            int maxAllowed = Math.round(act.getResources().getDisplayMetrics().heightPixels * 0.64f);
+            int targetH = Math.max(dp(140), Math.min(maxAllowed, availH));
+            ViewGroup.LayoutParams lp = formScroll.getLayoutParams();
+            if (lp != null && Math.abs(lp.height - targetH) > dp(12)) {
+                lp.height = targetH;
+                formScroll.setLayoutParams(lp);
+            }
+        });
+
         Window w = dialog.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.setLayout((int) (act.getResources().getDisplayMetrics().widthPixels * 0.94f),
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            int maxW = Math.min(Math.round(act.getResources().getDisplayMetrics().widthPixels * 0.94f), dp(520));
+            w.setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+
+        // Smooth scale-in dialog entrance
+        outer.setAlpha(0f);
+        outer.setScaleX(0.95f);
+        outer.setScaleY(0.95f);
         dialog.show();
+        outer.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240L)
+                .setInterpolator(new DecelerateInterpolator(1.6f)).start();
 
         if (autoStartRecord && !draft.hasAudio()) {
-            handler.postDelayed(this::tryStartRecording, 180L);
+            handler.postDelayed(this::tryStartRecording, 220L);
         }
     }
 
     private void rebuildAudioSection() {
         audioSection.removeAllViews();
-        audioSection.addView(text("VOICE RECORDING (.M4A • MAX 5 MIN)", 9.5f, theme.textMuted, true));
-        spacer(audioSection, 6);
+        audioSection.addView(sectionLabel("VOICE RECORDING (.M4A • MAX 5 MIN)"));
+        spacer(audioSection, 8);
 
         if (recorder.isRecording()) {
-            recTimerView = text((recorder.isPaused() ? "⏸ " : "● ")
-                    + NoteItem.formatDuration(recorder.elapsedMs()) + " / 5:00", 16f, theme.danger, true);
-            audioSection.addView(recTimerView);
-            spacer(audioSection, 6);
+            LinearLayout top = row();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView micDot = GlassViews.icon(act, R.drawable.ic_mic, theme.danger, 20);
+            top.addView(micDot, marginRight(8));
+            recTimerView = text((recorder.isPaused() ? "Paused  " : "Recording  ")
+                    + NoteItem.formatDuration(recorder.elapsedMs()) + " / 5:00", 15f, theme.danger, true);
+            top.addView(recTimerView);
+            audioSection.addView(top);
+            spacer(audioSection, 8);
 
             LinearLayout meterTrack = row();
-            meterTrack.setBackground(GlassViews.tintedPill(act, theme.danger, 8, 25, 50));
+            meterTrack.setBackground(GlassViews.tintedPill(act, theme.danger, 8, 28, 60));
             meterTrack.setPadding(dp(3), dp(3), dp(3), dp(3));
             ampBar = new View(act);
             GradientDrawable ab = new GradientDrawable();
@@ -396,7 +434,7 @@ public class NoteEditorDialog {
             meterTrack.addView(ampBar, new LinearLayout.LayoutParams(dp(24), dp(8)));
             audioSection.addView(meterTrack, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            spacer(audioSection, 8);
+            spacer(audioSection, 10);
 
             LinearLayout rRow = row();
             rRow.addView(miniBtn(recorder.isPaused() ? "Resume" : "Pause", theme.warning, () -> {
@@ -433,17 +471,21 @@ public class NoteEditorDialog {
 
             LinearLayout pRow = row();
             pRow.setGravity(Gravity.CENTER_VERTICAL);
-            playBtnView = text(player.isPlaying() ? "⏸" : "▶", 15f, theme.onAccent, true);
-            playBtnView.setGravity(Gravity.CENTER);
-            playBtnView.setBackground(GlassViews.accentPill(act, theme, 20));
-            playBtnView.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
-            playBtnView.setOnClickListener(v -> {
+            LinearLayout playCircle = row();
+            playCircle.setGravity(Gravity.CENTER);
+            playCircle.setBackground(GlassViews.accentPill(act, theme, 22));
+            playCircle.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(42)));
+            playIconView = GlassViews.icon(act,
+                    player.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play,
+                    theme.onAccent, 18);
+            playCircle.addView(playIconView);
+            playCircle.setOnClickListener(v -> {
                 boolean playing = player.toggle(f, () -> {
-                    if (playBtnView != null) playBtnView.setText("▶");
+                    if (playIconView != null) playIconView.setImageResource(R.drawable.ic_play);
                     if (seekBar != null) seekBar.setProgress(0);
                     handler.removeCallbacks(playTick);
                 }, () -> toast("Could not play audio clip"));
-                playBtnView.setText(playing ? "⏸" : "▶");
+                playIconView.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
                 if (playing) {
                     handler.removeCallbacks(playTick);
                     handler.post(playTick);
@@ -451,7 +493,8 @@ public class NoteEditorDialog {
                     handler.removeCallbacks(playTick);
                 }
             });
-            pRow.addView(playBtnView, marginRight(10));
+            GlassViews.attachPressScale(playCircle);
+            pRow.addView(playCircle, marginRight(10));
 
             LinearLayout mid = col();
             seekBar = new SeekBar(act);
@@ -465,19 +508,18 @@ public class NoteEditorDialog {
             });
             mid.addView(seekBar);
             playTimeView = text("0:00 / " + NoteItem.formatDuration(draft.audioDurationMs)
-                    + "  •  " + Math.max(1, draft.audioSizeBytes / 1024) + " KB", 10.5f, theme.textSecondary, false);
+                    + "  •  " + Math.max(1, draft.audioSizeBytes / 1024) + " KB", 11f, theme.textSecondary, false);
             mid.addView(playTimeView);
             pRow.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             audioSection.addView(pRow);
-            spacer(audioSection, 8);
+            spacer(audioSection, 9);
 
             LinearLayout aRow = row();
-            final TextView spdBtn = miniBtn("Speed " + formatSpeed(playSpeed), theme.accent, () -> {
+            aRow.addView(miniBtn("Speed " + formatSpeed(playSpeed), theme.accent, () -> {
                 playSpeed = (playSpeed < 1.2f) ? 1.5f : (playSpeed < 1.8f ? 2.0f : 1.0f);
                 player.setSpeed(playSpeed);
                 rebuildAudioSection();
-            });
-            aRow.addView(spdBtn, weightLp(1f, 0, 4));
+            }), weightLp(1f, 0, 4));
             aRow.addView(miniBtn("Share .m4a", theme.accentSecondary, () -> shareAudio(f)), weightLp(1f, 4, 4));
             aRow.addView(miniBtn("Delete", theme.danger, () -> {
                 player.release();
@@ -492,14 +534,13 @@ public class NoteEditorDialog {
             return;
         }
 
-        TextView recBtn = miniBtn("● Record Voice Note (up to 5 min)", theme.danger, this::tryStartRecording);
+        LinearLayout recBtn = iconBtn(R.drawable.ic_mic, "Record Voice Note (up to 5 min)", theme.danger, theme.textPrimary);
+        recBtn.setOnClickListener(v -> tryStartRecording());
         audioSection.addView(recBtn);
     }
 
     private void tryStartRecording() {
-        if (speechRecognizer != null) {
-            stopDictation();
-        }
+        if (speechRecognizer != null) stopDictation();
         if (!AudioHelper.hasEnoughSpace(act)) {
             toast("Not enough storage space (< 20 MB free)");
             return;
@@ -554,32 +595,34 @@ public class NoteEditorDialog {
     private void abandonFocus() {
         try {
             AudioManager am = AudioHelper.audioManager(act);
-            if (am != null && focusListener != null) {
-                am.abandonAudioFocus(focusListener);
-            }
+            if (am != null && focusListener != null) am.abandonAudioFocus(focusListener);
         } catch (Throwable ignored) {}
     }
 
-    private void startDictation(final TextView btn) {
+    private void startDictation(final LinearLayout btn) {
         stopDictation();
         if (!SpeechRecognizer.isRecognitionAvailable(act)) {
-            toast("Speech-to-text unavailable offline on this device. Use Record Voice instead.");
+            toast("Speech-to-text unavailable offline. Use Record Voice instead.");
             return;
         }
+        final TextView label = (TextView) btn.getChildAt(1);
+        final ImageView ic = (ImageView) btn.getChildAt(0);
         try {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(act);
             speechRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) {
-                    btn.setText("● Listening… speak now");
-                    btn.setTextColor(theme.danger);
+                    label.setText("Listening… speak now");
+                    label.setTextColor(theme.danger);
+                    ic.setColorFilter(theme.danger);
                 }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
-                @Override public void onEndOfSpeech() { btn.setText("Processing…"); }
+                @Override public void onEndOfSpeech() { label.setText("Processing…"); }
                 @Override public void onError(int error) {
-                    btn.setText("🎙 Dictate Transcript (Speech-to-Text)");
-                    btn.setTextColor(theme.accent);
+                    label.setText("Dictate Transcript");
+                    label.setTextColor(theme.textPrimary);
+                    ic.setColorFilter(theme.accent);
                     toast("Dictation unavailable — audio recording works offline");
                 }
                 @Override public void onResults(Bundle results) {
@@ -592,8 +635,9 @@ public class NoteEditorDialog {
                         transcriptInput.setSelection(next.length());
                         draft.transcript = next;
                     }
-                    btn.setText("🎙 Dictate Transcript (Speech-to-Text)");
-                    btn.setTextColor(theme.accent);
+                    label.setText("Dictate Transcript");
+                    label.setTextColor(theme.textPrimary);
+                    ic.setColorFilter(theme.accent);
                 }
                 @Override public void onPartialResults(Bundle partialResults) {}
                 @Override public void onEvent(int eventType, Bundle params) {}
@@ -623,28 +667,36 @@ public class NoteEditorDialog {
             final int idx = i;
             LinearLayout r = row();
             r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setBackground(GlassViews.tintedPill(act, theme.textPrimary, 12, theme.isLight ? 14 : 18, 30));
-            r.setPadding(dp(10), dp(7), dp(10), dp(7));
-            TextView box = text(ci.done ? "☑  " : "☐  ", 15f, ci.done ? theme.success : theme.textSecondary, true);
+            r.setBackground(GlassViews.inputSurface(act, theme, 12));
+            r.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+            ImageView box = GlassViews.icon(act,
+                    ci.done ? R.drawable.ic_check_circle : R.drawable.ic_circle_empty,
+                    ci.done ? theme.success : theme.textSecondary, 20);
             box.setOnClickListener(v -> { ci.done = !ci.done; rebuildChecklist(); });
-            r.addView(box);
-            TextView txt = text(ci.text, 12.5f, ci.done ? theme.textMuted : theme.textPrimary, false);
+            r.addView(box, marginRight(10));
+
+            TextView txt = text(ci.text, 13f, ci.done ? theme.textMuted : theme.textPrimary, false);
             r.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView del = text("✕", 13f, theme.danger, true);
-            del.setPadding(dp(8), dp(2), dp(2), dp(2));
+
+            ImageView del = GlassViews.icon(act, R.drawable.ic_close, theme.danger, 18);
+            del.setPadding(dp(6), dp(6), dp(2), dp(6));
+            del.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
             del.setOnClickListener(v -> { draft.checklist.remove(idx); rebuildChecklist(); });
             r.addView(del);
+
             checklistSection.addView(r);
-            spacer(checklistSection, 5);
+            spacer(checklistSection, 6);
         }
 
         LinearLayout addRow = row();
         addRow.setGravity(Gravity.CENTER_VERTICAL);
         final EditText newItem = inputField("Add checklist item…", "", 1);
+        newItem.setSingleLine(true);
         addRow.addView(newItem, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView addBtn = text("+ Add", 12f, theme.accent, true);
-        addBtn.setBackground(GlassViews.tintedPill(act, theme.accent, 14, 38, 105));
-        addBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
+        TextView addBtn = text("+ Add", 12.5f, theme.textPrimary, true);
+        addBtn.setBackground(GlassViews.tintedPill(act, theme.accent, 14, 48, 125));
+        addBtn.setPadding(dp(14), dp(11), dp(14), dp(11));
         addBtn.setOnClickListener(v -> {
             String t = newItem.getText().toString().trim();
             if (!t.isEmpty()) {
@@ -652,9 +704,10 @@ public class NoteEditorDialog {
                 rebuildChecklist();
             }
         });
+        GlassViews.attachPressScale(addBtn);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        alp.leftMargin = dp(6);
+        alp.leftMargin = dp(8);
         addRow.addView(addBtn, alp);
         checklistSection.addView(addRow);
     }
@@ -662,8 +715,7 @@ public class NoteEditorDialog {
     private void rebuildTaskSection() {
         taskSection.removeAllViews();
 
-        // Status
-        taskSection.addView(text("STATUS", 9.5f, theme.textMuted, true));
+        taskSection.addView(sectionLabel("STATUS"));
         spacer(taskSection, 5);
         LinearLayout sRow = row();
         String[] statuses = new String[] {NoteItem.STATUS_TODO, NoteItem.STATUS_IN_PROGRESS, NoteItem.STATUS_DONE};
@@ -672,17 +724,17 @@ public class NoteEditorDialog {
             boolean sel = st.equals(draft.status);
             TextView p = text(NoteItem.statusLabel(st), 11.5f, sel ? theme.onAccent : theme.textPrimary, true);
             p.setGravity(Gravity.CENTER);
-            p.setBackground(sel ? GlassViews.accentPill(act, theme, 14)
-                    : GlassViews.tintedPill(act, theme.textPrimary, 14, 18, 36));
-            p.setPadding(dp(6), dp(8), dp(6), dp(8));
+            p.setMaxLines(1);
+            p.setBackground(sel ? GlassViews.accentPill(act, theme, 14) : GlassViews.inputSurface(act, theme, 14));
+            p.setPadding(dp(6), dp(9), dp(6), dp(9));
             p.setOnClickListener(v -> { draft.status = st; rebuildTaskSection(); });
+            GlassViews.attachPressScale(p);
             sRow.addView(p, weightLp(1f, i == 0 ? 0 : 3, i == 2 ? 0 : 3));
         }
         taskSection.addView(sRow);
         spacer(taskSection, 9);
 
-        // Priority
-        taskSection.addView(text("PRIORITY", 9.5f, theme.textMuted, true));
+        taskSection.addView(sectionLabel("PRIORITY"));
         spacer(taskSection, 5);
         LinearLayout pRow = row();
         String[] prios = new String[] {NoteItem.PRIO_HIGH, NoteItem.PRIO_MEDIUM, NoteItem.PRIO_LOW};
@@ -692,23 +744,21 @@ public class NoteEditorDialog {
             int pc = NoteItem.priorityColor(pr);
             TextView p = text(NoteItem.priorityLabel(pr), 11.5f, sel ? theme.textPrimary : theme.textSecondary, sel);
             p.setGravity(Gravity.CENTER);
-            p.setBackground(sel ? GlassViews.tintedPill(act, pc, 14, 80, 200)
-                    : GlassViews.tintedPill(act, theme.textPrimary, 14, 18, 36));
-            p.setPadding(dp(6), dp(8), dp(6), dp(8));
+            p.setMaxLines(1);
+            p.setBackground(sel ? GlassViews.tintedPill(act, pc, 14, 86, 210) : GlassViews.inputSurface(act, theme, 14));
+            p.setPadding(dp(6), dp(9), dp(6), dp(9));
             p.setOnClickListener(v -> { draft.priority = pr; rebuildTaskSection(); });
+            GlassViews.attachPressScale(p);
             pRow.addView(p, weightLp(1f, i == 0 ? 0 : 3, i == 2 ? 0 : 3));
         }
         taskSection.addView(pRow);
         spacer(taskSection, 9);
 
-        // Due Date + Follow-Up Alarm
         LinearLayout dRow = row();
         dRow.addView(miniBtn(draft.dueAtMs > 0 ? "Due: " + NoteItem.formatShortDue(draft.dueAtMs) : "Set Due Date",
                 theme.accent, () -> pickDateTime(ms -> {
                     draft.dueAtMs = ms;
-                    if (draft.reminderAtMs == 0L && ms > System.currentTimeMillis()) {
-                        draft.reminderAtMs = ms;
-                    }
+                    if (draft.reminderAtMs == 0L && ms > System.currentTimeMillis()) draft.reminderAtMs = ms;
                     rebuildTaskSection();
                 })), weightLp(1f, 0, 4));
         dRow.addView(miniBtn(draft.reminderAtMs > 0 ? "Alarm: " + NoteItem.formatShortDue(draft.reminderAtMs) : "Set Alarm",
@@ -722,7 +772,7 @@ public class NoteEditorDialog {
                 })), weightLp(1f, 4, 0));
         taskSection.addView(dRow);
         if (draft.dueAtMs > 0 || draft.reminderAtMs > 0) {
-            spacer(taskSection, 5);
+            spacer(taskSection, 6);
             taskSection.addView(miniBtn("Clear Due Date & Alarm", theme.textMuted, () -> {
                 draft.dueAtMs = 0L;
                 draft.reminderAtMs = 0L;
@@ -802,6 +852,12 @@ public class NoteEditorDialog {
         return s == (int) s ? ((int) s) + "×" : s + "×";
     }
 
+    private TextView sectionLabel(String s) {
+        TextView tv = text(s, 10f, theme.textMuted, true);
+        tv.setLetterSpacing(0.08f);
+        return tv;
+    }
+
     private EditText inputField(String hint, String val, int minLines) {
         EditText et = new EditText(act);
         et.setHint(hint);
@@ -811,17 +867,34 @@ public class NoteEditorDialog {
         et.setTextSize(13.5f);
         et.setMinLines(minLines);
         et.setGravity(Gravity.TOP | Gravity.START);
-        et.setBackground(GlassViews.tintedPill(act, theme.textPrimary, 14, theme.isLight ? 165 : 22, 46));
-        et.setPadding(dp(12), dp(9), dp(12), dp(9));
+        et.setBackground(GlassViews.inputSurface(act, theme, 14));
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
         return et;
+    }
+
+    private LinearLayout iconBtn(int iconRes, String label, int accentColor, int textColor) {
+        LinearLayout ll = row();
+        ll.setGravity(Gravity.CENTER);
+        ll.setBackground(GlassViews.tintedPill(act, accentColor, 14, 44, 125));
+        ll.setPadding(dp(12), dp(10), dp(12), dp(10));
+        ll.addView(GlassViews.icon(act, iconRes, accentColor, 17), marginRight(7));
+        TextView tv = text(label, 12.5f, textColor, true);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        ll.addView(tv);
+        GlassViews.attachPressScale(ll);
+        return ll;
     }
 
     private TextView miniBtn(String label, int color, Runnable onClick) {
         TextView tv = text(label, 12f, theme.textPrimary, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(GlassViews.tintedPill(act, color, 14, 48, 130));
-        tv.setPadding(dp(10), dp(9), dp(10), dp(9));
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setBackground(GlassViews.tintedPill(act, color, 14, 46, 125));
+        tv.setPadding(dp(10), dp(10), dp(10), dp(10));
         tv.setOnClickListener(v -> onClick.run());
+        GlassViews.attachPressScale(tv);
         return tv;
     }
 

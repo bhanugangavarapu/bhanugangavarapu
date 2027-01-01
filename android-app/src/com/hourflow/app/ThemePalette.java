@@ -7,15 +7,15 @@ public class ThemePalette {
     public final String name;
     public final String tagline;
     public final boolean isLight;
+    public final int bgResId;
     public final int bgBase;
-    public final int orb1;
-    public final int orb2;
-    public final int orb3;
+    public final int scrimColor;
     public final int glassFill;
     public final int glassStrong;
     public final int glassBorder;
     public final int glassHighlight;
     public final int navFill;
+    public final int inputFill;
     public final int textPrimary;
     public final int textSecondary;
     public final int textMuted;
@@ -29,8 +29,9 @@ public class ThemePalette {
 
     public ThemePalette(
             String id, String name, String tagline, boolean isLight,
-            int bgBase, int orb1, int orb2, int orb3,
-            int glassFill, int glassStrong, int glassBorder, int glassHighlight, int navFill,
+            int bgResId, int bgBase, int scrimColor,
+            int glassFill, int glassStrong, int glassBorder, int glassHighlight,
+            int navFill, int inputFill,
             int textPrimary, int textSecondary, int textMuted,
             int accent, int accentSecondary, int onAccent,
             int success, int warning, int danger, int ringTrack) {
@@ -38,15 +39,15 @@ public class ThemePalette {
         this.name = name;
         this.tagline = tagline;
         this.isLight = isLight;
+        this.bgResId = bgResId;
         this.bgBase = bgBase;
-        this.orb1 = orb1;
-        this.orb2 = orb2;
-        this.orb3 = orb3;
+        this.scrimColor = scrimColor;
         this.glassFill = glassFill;
         this.glassStrong = glassStrong;
         this.glassBorder = glassBorder;
         this.glassHighlight = glassHighlight;
         this.navFill = navFill;
+        this.inputFill = inputFill;
         this.textPrimary = textPrimary;
         this.textSecondary = textSecondary;
         this.textMuted = textMuted;
@@ -59,85 +60,99 @@ public class ThemePalette {
         this.ringTrack = ringTrack;
     }
 
-    public static final ThemePalette AURORA_GLASS = new ThemePalette(
-            "aurora_glass",
-            "Aurora Glass",
-            "Cosmic indigo & cyan frost",
+    // 1. Liquid Prism — Muted Sapphire, Electric Ice & Soft Violet Glass
+    public static final ThemePalette LIQUID_PRISM = new ThemePalette(
+            "liquid_prism",
+            "Liquid Prism",
+            "Refractive sapphire glass",
             false,
-            0xFF070B1E, 0xCC1E3A8A, 0xBB6D28D9, 0x9906B6D4,
-            0x26FFFFFF, 0x38FFFFFF, 0x42FFFFFF, 0x30FFFFFF, 0xCC0F1733,
-            0xFFF8FAFC, 0xCCD5E1F5, 0x8AA6B8D6,
-            0xFF38BDF8, 0xFFA855F7, 0xFF051324,
-            0xFF34D399, 0xFFFBBF24, 0xFFFB7185, 0x26FFFFFF
+            R.drawable.bg_liquid_prism, 0xFF0B1020, 0x55080D1B,
+            0xB8111930, 0xD4162140, 0x59BBD4FF, 0x3AFFFFFF,
+            0xE60F172D, 0xCC0D1426,
+            0xFFF8FAFC, 0xFFE2E8F0, 0xFFB1C0D8,
+            0xFF60D5FF, 0xFFA78BFA, 0xFF071525,
+            0xFF4ADE80, 0xFFFBBF24, 0xFFFB7185, 0x33FFFFFF
     );
 
-    public static final ThemePalette FROSTED_PEARL = new ThemePalette(
-            "frosted_pearl",
-            "Frosted Pearl",
-            "Airy daylight glass & sky",
+    // 2. Cloud Alabaster — Daylight Porcelain Glass & High-Contrast Slate
+    public static final ThemePalette CLOUD_ALABASTER = new ThemePalette(
+            "cloud_alabaster",
+            "Cloud Alabaster",
+            "Airy daylight porcelain",
             true,
-            0xFFEAF2FC, 0xAA7DD3FC, 0x99C4B5FD, 0x88FBCFE8,
-            0x9EFFFFFF, 0xC8FFFFFF, 0xD9FFFFFF, 0x80FFFFFF, 0xDCF4F8FF,
-            0xFF0F172A, 0xCC334155, 0x9964748B,
-            0xFF0284C7, 0xFF7C3AED, 0xFFFFFFFF,
-            0xFF059669, 0xFFD97706, 0xFFE11D48, 0x1F0F172A
+            R.drawable.bg_cloud_alabaster, 0xFFEDF2F8, 0x26FFFFFF,
+            0xD6FFFFFF, 0xEAFFFFFF, 0xFFFFFFFF, 0xA6FFFFFF,
+            0xF0F6F9FD, 0xE8F1F5F9,
+            0xFF0F172A, 0xFF283548, 0xFF4E5E74,
+            0xFF0284C7, 0xFF6366F1, 0xFFFFFFFF,
+            0xFF047857, 0xFFB45309, 0xFFBE123C, 0x220F172A
     );
 
-    public static final ThemePalette OBSIDIAN_MIDNIGHT = new ThemePalette(
-            "obsidian_midnight",
-            "Obsidian",
-            "OLED black & electric blue",
+    // 3. Graphite Titanium — Matte Architectural Charcoal & Glacier Mint
+    public static final ThemePalette GRAPHITE_TITANIUM = new ThemePalette(
+            "graphite_titanium",
+            "Titanium",
+            "Matte slate & ice rim",
             false,
-            0xFF020409, 0x880C4A6E, 0x661E1B4B, 0x55334155,
-            0x1AFFFFFF, 0x26FFFFFF, 0x33FFFFFF, 0x22FFFFFF, 0xD90A0D14,
-            0xFFF8FAFC, 0xCCB8C4D9, 0x807E8CA4,
-            0xFF60A5FA, 0xFF818CF8, 0xFF031126,
-            0xFF2DD4BF, 0xFFF59E0B, 0xFFF43F5E, 0x24FFFFFF
+            R.drawable.bg_graphite_titanium, 0xFF0E1117, 0x450B0E14,
+            0xC0171C24, 0xDA1D2430, 0x4AC8D6E8, 0x2EFFFFFF,
+            0xE8131820, 0xCC11161E,
+            0xFFF8FAFC, 0xFFD9E1EB, 0xFFA2AFC1,
+            0xFF7DD3FC, 0xFF93C5FD, 0xFF071626,
+            0xFF5EEAD4, 0xFFFBBF24, 0xFFFB7185, 0x2EFFFFFF
     );
 
-    public static final ThemePalette SUNSET_AMBER = new ThemePalette(
-            "sunset_amber",
-            "Sunset Amber",
-            "Warm twilight coral & gold",
+    // 4. Solar Ember — Editorial Warm Espresso & Champagne Gold
+    public static final ThemePalette SOLAR_EMBER = new ThemePalette(
+            "solar_ember",
+            "Solar Ember",
+            "Espresso & champagne gold",
             false,
-            0xFF1A0B1F, 0xCC9D174D, 0xBBE11D48, 0x99F59E0B,
-            0x24FFFFFF, 0x34FFFFFF, 0x40FFFFFF, 0x2EFFFFFF, 0xCC211026,
-            0xFFFFF7ED, 0xDCFDE6D2, 0x99E5BFA4,
-            0xFFFBBF24, 0xFFFB7185, 0xFF2B1203,
-            0xFF34D399, 0xFFFDE047, 0xFFF87171, 0x26FFFFFF
+            R.drawable.bg_solar_ember, 0xFF170F13, 0x55120A0E,
+            0xBF22161C, 0xDC2C1C23, 0x52FAD9B5, 0x33FFF3E3,
+            0xE81C1216, 0xCC181014,
+            0xFFFFF8F1, 0xFFF2DFCC, 0xFFC9B09A,
+            0xFFFBBF68, 0xFFF08A6C, 0xFF281506,
+            0xFF6EE7B7, 0xFFFDE047, 0xFFFF7A8A, 0x30FFFFFF
     );
 
-    public static final ThemePalette EMERALD_ZEN = new ThemePalette(
-            "emerald_zen",
-            "Emerald Zen",
-            "Calm botanical mint & teal",
+    // 5. Alpine Sage — Botanical Slate-Pine & Frosted Eucalyptus
+    public static final ThemePalette ALPINE_SAGE = new ThemePalette(
+            "alpine_sage",
+            "Alpine Sage",
+            "Calm pine & seafoam mist",
             false,
-            0xFF041414, 0xBB065F46, 0x990F766E, 0x880EA5E9,
-            0x22FFFFFF, 0x32FFFFFF, 0x3EFFFFFF, 0x2AFFFFFF, 0xCC071E1D,
-            0xFFECFDF5, 0xCCA7F3D0, 0x8A76C2AA,
-            0xFF2DD4BF, 0xFF4ADE80, 0xFF02211C,
-            0xFF4ADE80, 0xFFFBBF24, 0xFFFB7185, 0x24FFFFFF
+            R.drawable.bg_alpine_sage, 0xFF0B1615, 0x5207100F,
+            0xBC122321, 0xD8172E2B, 0x4DB6EBE2, 0x2EFFFFFF,
+            0xE80F1E1C, 0xCC0D1B19,
+            0xFFF0FDF9, 0xFFCCF2E8, 0xFF9AC5BA,
+            0xFF5EEAD4, 0xFF86EFAC, 0xFF04221E,
+            0xFF4ADE80, 0xFFFBBF24, 0xFFFB7185, 0x30FFFFFF
     );
 
-    public static final ThemePalette SAKURA_MIST = new ThemePalette(
-            "sakura_mist",
-            "Sakura Mist",
-            "Soft blush orchid glass",
+    // 6. Lavender Haze — Digital Pastel Porcelain & Deep Plum Ink
+    public static final ThemePalette LAVENDER_HAZE = new ThemePalette(
+            "lavender_haze",
+            "Lavender Haze",
+            "Orchid glass & plum ink",
             true,
-            0xFFFCECF3, 0x99F9A8D4, 0x88DDD6FE, 0x88FDE68A,
-            0xA8FFFFFF, 0xD2FFFFFF, 0xE6FFFFFF, 0x88FFFFFF, 0xE0FFF7FB,
-            0xFF2D1229, 0xCC6B365A, 0x999A6B88,
-            0xFFDB2777, 0xFF9333EA, 0xFFFFFFFF,
-            0xFF059669, 0xFFD97706, 0xFFE11D48, 0x202D1229
+            R.drawable.bg_lavender_haze, 0xFFF5EFF8, 0x24FFFFFF,
+            0xD8FFFFFF, 0xECFFFFFF, 0xFFFFFFFF, 0xA6FFFFFF,
+            0xF0FAF5FD, 0xE8F4EDF8,
+            0xFF24112E, 0xFF472C57, 0xFF684D7A,
+            0xFF9333EA, 0xFFDB2777, 0xFFFFFFFF,
+            0xFF047857, 0xFFB45309, 0xFFBE123C, 0x2224112E
     );
+
+    public static final ThemePalette AURORA_GLASS = LIQUID_PRISM;
 
     public static final ThemePalette[] ALL = new ThemePalette[] {
-            AURORA_GLASS,
-            FROSTED_PEARL,
-            OBSIDIAN_MIDNIGHT,
-            SUNSET_AMBER,
-            EMERALD_ZEN,
-            SAKURA_MIST
+            LIQUID_PRISM,
+            CLOUD_ALABASTER,
+            GRAPHITE_TITANIUM,
+            SOLAR_EMBER,
+            ALPINE_SAGE,
+            LAVENDER_HAZE
     };
 
     public static ThemePalette byId(String id) {
@@ -145,36 +160,19 @@ public class ThemePalette {
             for (ThemePalette p : ALL) {
                 if (p.id.equals(id)) return p;
             }
+            // Seamless upgrade mapping from v1-v3 theme IDs
+            if ("aurora_glass".equals(id)) return LIQUID_PRISM;
+            if ("frosted_pearl".equals(id)) return CLOUD_ALABASTER;
+            if ("obsidian_midnight".equals(id)) return GRAPHITE_TITANIUM;
+            if ("sunset_amber".equals(id)) return SOLAR_EMBER;
+            if ("emerald_zen".equals(id)) return ALPINE_SAGE;
+            if ("sakura_mist".equals(id)) return LAVENDER_HAZE;
         }
-        return AURORA_GLASS;
+        return LIQUID_PRISM;
     }
 
     public static int withAlpha(int color, int alpha) {
         return Color.argb(Math.max(0, Math.min(255, alpha)),
                 Color.red(color), Color.green(color), Color.blue(color));
-    }
-
-    public static int categoryColor(String category) {
-        if (category == null) return 0xFF38BDF8;
-        switch (category) {
-            case "Deep Work": return 0xFF38BDF8;
-            case "Meeting": return 0xFFA855F7;
-            case "Break": return 0xFF34D399;
-            case "Admin": return 0xFFFBBF24;
-            case "Personal": return 0xFFFB7185;
-            default: return 0xFF818CF8;
-        }
-    }
-
-    public static String categoryEmoji(String category) {
-        if (category == null) return "⚡";
-        switch (category) {
-            case "Deep Work": return "🎯";
-            case "Meeting": return "💬";
-            case "Break": return "☕";
-            case "Admin": return "📋";
-            case "Personal": return "🌿";
-            default: return "⚡";
-        }
     }
 }

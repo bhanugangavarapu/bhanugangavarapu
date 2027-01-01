@@ -1,9 +1,9 @@
 package com.hourflow.app;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
@@ -13,8 +13,13 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.ImageView;
 
 public class GlassViews {
 
@@ -28,38 +33,50 @@ public class GlassViews {
                 TypedValue.COMPLEX_UNIT_DIP, dp, ctx.getResources().getDisplayMetrics());
     }
 
+    public static int responsiveRingSizePx(Context ctx) {
+        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        int byWidth = Math.round(dm.widthPixels * 0.56f);
+        int byHeight = Math.round(dm.heightPixels * 0.29f);
+        int minPx = dp(ctx, 188);
+        int maxPx = dp(ctx, 250);
+        return Math.max(minPx, Math.min(maxPx, Math.min(byWidth, byHeight)));
+    }
+
+    /** Multi-layer Liquid Glass card with high-contrast frosted fill & specular top-left rim. */
     public static Drawable glassCard(Context ctx, ThemePalette t, float radiusDp, boolean strong) {
-        int fillTop = strong
-                ? ThemePalette.withAlpha(t.glassStrong, Math.min(240, Color.alpha(t.glassStrong) + 14))
-                : ThemePalette.withAlpha(t.glassFill, Math.min(220, Color.alpha(t.glassFill) + 10));
-        int fillBottom = strong ? t.glassStrong : t.glassFill;
+        float r = dpf(ctx, radiusDp);
+        int fillTop = strong ? t.glassStrong : t.glassFill;
+        int fillBot = strong
+                ? ThemePalette.withAlpha(t.glassFill, Math.min(242, Color.alpha(t.glassStrong) + 4))
+                : ThemePalette.withAlpha(t.glassFill, Math.max(150, Color.alpha(t.glassFill) - 10));
 
         GradientDrawable base = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[] {fillTop, fillBottom}
+                new int[] {fillTop, fillBot}
         );
-        base.setCornerRadius(dpf(ctx, radiusDp));
+        base.setCornerRadius(r);
         base.setStroke(Math.max(1, dp(ctx, 1.0f)), t.glassBorder);
 
         GradientDrawable sheen = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[] {
-                        ThemePalette.withAlpha(t.glassHighlight, t.isLight ? 95 : 42),
+                        ThemePalette.withAlpha(t.glassHighlight, t.isLight ? 115 : 46),
                         0x00FFFFFF,
                         0x00FFFFFF
                 }
         );
-        sheen.setCornerRadius(dpf(ctx, radiusDp));
+        sheen.setCornerRadius(r);
 
         return new LayerDrawable(new Drawable[] {base, sheen});
     }
 
     public static Drawable accentPill(Context ctx, ThemePalette t, float radiusDp) {
         GradientDrawable g = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
+                GradientDrawable.Orientation.TL_BR,
                 new int[] {t.accent, t.accentSecondary}
         );
         g.setCornerRadius(dpf(ctx, radiusDp));
+        g.setStroke(Math.max(1, dp(ctx, 0.8f)), ThemePalette.withAlpha(Color.WHITE, t.isLight ? 60 : 88));
         return g;
     }
 
@@ -71,95 +88,65 @@ public class GlassViews {
         return g;
     }
 
-    /** Animated multi-orb aurora mesh background for rich glassmorphic depth. */
-    public static class AuroraBackgroundView extends View {
-        private ThemePalette theme = ThemePalette.AURORA_GLASS;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float phase = 0f;
-        private boolean animating = true;
-        private final Runnable tick = new Runnable() {
-            @Override
-            public void run() {
-                if (!animating || !isAttachedToWindow()) return;
-                phase += 0.008f;
-                invalidate();
-                postDelayed(this, 45L);
-            }
-        };
-
-        public AuroraBackgroundView(Context ctx) {
-            super(ctx);
-        }
-
-        public void setTheme(ThemePalette t) {
-            this.theme = t;
-            invalidate();
-        }
-
-        @Override
-        protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            animating = true;
-            removeCallbacks(tick);
-            post(tick);
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            animating = false;
-            removeCallbacks(tick);
-            super.onDetachedFromWindow();
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            c.drawColor(theme.bgBase);
-
-            float maxDim = Math.max(w, h);
-            drawOrb(c,
-                    w * (0.18f + 0.12f * (float) Math.sin(phase)),
-                    h * (0.14f + 0.06f * (float) Math.cos(phase * 0.9f)),
-                    maxDim * 0.56f, theme.orb1);
-            drawOrb(c,
-                    w * (0.86f + 0.10f * (float) Math.cos(phase * 0.8f)),
-                    h * (0.30f + 0.09f * (float) Math.sin(phase * 1.1f)),
-                    maxDim * 0.52f, theme.orb2);
-            drawOrb(c,
-                    w * (0.45f + 0.18f * (float) Math.sin(phase * 0.7f + 1.8f)),
-                    h * (0.82f + 0.08f * (float) Math.cos(phase * 0.85f)),
-                    maxDim * 0.58f, theme.orb3);
-            drawOrb(c,
-                    w * (0.15f + 0.08f * (float) Math.cos(phase * 0.6f + 2.5f)),
-                    h * (0.62f + 0.07f * (float) Math.sin(phase * 0.75f)),
-                    maxDim * 0.40f, ThemePalette.withAlpha(theme.accent, theme.isLight ? 40 : 48));
-        }
-
-        private void drawOrb(Canvas c, float cx, float cy, float r, int color) {
-            RadialGradient rg = new RadialGradient(
-                    cx, cy, r,
-                    new int[] {color, ThemePalette.withAlpha(color, 0)},
-                    new float[] {0f, 1f},
-                    Shader.TileMode.CLAMP
-            );
-            paint.setShader(rg);
-            c.drawCircle(cx, cy, r, paint);
-            paint.setShader(null);
-        }
+    public static Drawable inputSurface(Context ctx, ThemePalette t, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(t.inputFill);
+        g.setCornerRadius(dpf(ctx, radiusDp));
+        g.setStroke(Math.max(1, dp(ctx, 1.0f)), ThemePalette.withAlpha(t.glassBorder, t.isLight ? 255 : 130));
+        return g;
     }
 
-    /** Luminous frosted-glass circular countdown ring with radial dial ticks. */
+    public static ImageView icon(Context ctx, int resId, int tintColor, float sizeDp) {
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(resId);
+        iv.setColorFilter(tintColor);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int px = dp(ctx, sizeDp);
+        iv.setLayoutParams(new android.widget.LinearLayout.LayoutParams(px, px));
+        return iv;
+    }
+
+    /** Tactile spring press micro-interaction for buttons, cards, and chips. */
+    public static void attachPressScale(View v) {
+        v.setOnTouchListener((view, ev) -> {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.965f).scaleY(0.965f).setDuration(85L)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(220L)
+                        .setInterpolator(new OvershootInterpolator(2.0f)).start();
+            }
+            return false; // never consume click listener
+        });
+    }
+
+    /** Smooth staggered entrance animation for cards & sections. */
+    public static void animateEntrance(View v, int index) {
+        v.setAlpha(0f);
+        v.setTranslationY(dpf(v.getContext(), 14f));
+        long delay = Math.min(260L, index * 42L);
+        v.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(delay)
+                .setDuration(320L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .start();
+    }
+
+    /** Luminous frosted-glass circular countdown ring with breathing halo & radial dial ticks. */
     public static class CountdownRingView extends View {
-        private ThemePalette theme = ThemePalette.AURORA_GLASS;
+        private ThemePalette theme = ThemePalette.LIQUID_PRISM;
         private float progress = 0.65f;
+        private float displayedProgress = 0.65f;
+        private float breathPhase = 0f;
         private String timeText = "42:18";
         private String labelText = "NEXT REMINDER";
         private String subText = "at 6:00 PM";
         private boolean paused = false;
 
+        private ValueAnimator breathAnim;
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -183,14 +170,41 @@ public class GlassViews {
             innerBorderPaint.setStyle(Paint.Style.STROKE);
             timePaint.setTextAlign(Paint.Align.CENTER);
             timePaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            timePaint.setFontFeatureSettings("tnum");
             labelPaint.setTextAlign(Paint.Align.CENTER);
-            labelPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            labelPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
             subPaint.setTextAlign(Paint.Align.CENTER);
+            subPaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         }
 
-        public void update(ThemePalette t, float progress, String timeText, String label, String sub, boolean paused) {
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (breathAnim == null) {
+                breathAnim = ValueAnimator.ofFloat(0f, (float) (Math.PI * 2.0));
+                breathAnim.setDuration(4200L);
+                breathAnim.setRepeatCount(ValueAnimator.INFINITE);
+                breathAnim.addUpdateListener(a -> {
+                    breathPhase = (float) a.getAnimatedValue();
+                    invalidate();
+                });
+            }
+            if (!breathAnim.isRunning()) breathAnim.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (breathAnim != null) breathAnim.cancel();
+            super.onDetachedFromWindow();
+        }
+
+        public void update(ThemePalette t, float targetProgress, String timeText, String label, String sub, boolean paused) {
             this.theme = t;
-            this.progress = Math.max(0.02f, Math.min(1f, progress));
+            this.progress = Math.max(0.02f, Math.min(1f, targetProgress));
+            this.displayedProgress += (this.progress - this.displayedProgress) * 0.25f;
+            if (Math.abs(this.progress - this.displayedProgress) < 0.004f) {
+                this.displayedProgress = this.progress;
+            }
             this.timeText = timeText;
             this.labelText = label;
             this.subText = sub;
@@ -200,7 +214,7 @@ public class GlassViews {
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int size = dp(getContext(), 248);
+            int size = responsiveRingSizePx(getContext());
             int w = resolveSize(size, widthMeasureSpec);
             int h = resolveSize(size, heightMeasureSpec);
             int d = Math.min(w, h);
@@ -214,18 +228,20 @@ public class GlassViews {
             if (w <= 0 || h <= 0) return;
             float cx = w / 2f;
             float cy = h / 2f;
-            float stroke = dpf(getContext(), 13.5f);
-            float pad = stroke + dpf(getContext(), 12f);
+            float scale = w / dpf(getContext(), 236f);
+            float stroke = dpf(getContext(), 12.5f) * scale;
+            float pad = stroke + dpf(getContext(), 13f) * scale;
             float r = Math.min(cx, cy) - pad;
             if (r <= stroke) return;
             oval.set(cx - r, cy - r, cx + r, cy + r);
 
-            float innerR = r - stroke * 0.92f;
+            // Inner frosted glass disc for razor-sharp text legibility
+            float innerR = r - stroke * 0.85f;
             RadialGradient disc = new RadialGradient(
-                    cx - innerR * 0.25f, cy - innerR * 0.35f, innerR * 1.4f,
+                    cx - innerR * 0.22f, cy - innerR * 0.30f, innerR * 1.45f,
                     new int[] {
-                            ThemePalette.withAlpha(theme.glassStrong, theme.isLight ? 180 : 62),
-                            ThemePalette.withAlpha(theme.glassFill, theme.isLight ? 110 : 28)
+                            ThemePalette.withAlpha(theme.glassStrong, theme.isLight ? 235 : 210),
+                            ThemePalette.withAlpha(theme.glassFill, theme.isLight ? 200 : 180)
                     },
                     new float[] {0f, 1f}, Shader.TileMode.CLAMP
             );
@@ -233,14 +249,15 @@ public class GlassViews {
             c.drawCircle(cx, cy, innerR, innerGlassPaint);
             innerGlassPaint.setShader(null);
             innerBorderPaint.setColor(theme.glassBorder);
-            innerBorderPaint.setStrokeWidth(dpf(getContext(), 1.0f));
+            innerBorderPaint.setStrokeWidth(dpf(getContext(), 1.1f));
             c.drawCircle(cx, cy, innerR, innerBorderPaint);
 
+            // Radial clock ticks
             int ticks = 60;
-            float tickOuter = r + stroke * 0.92f;
+            float tickOuter = r + stroke * 0.90f;
             float tickInnerMajor = r + stroke * 0.56f;
-            float tickInnerMinor = r + stroke * 0.68f;
-            tickPaint.setColor(ThemePalette.withAlpha(theme.textPrimary, theme.isLight ? 52 : 58));
+            float tickInnerMinor = r + stroke * 0.69f;
+            tickPaint.setColor(ThemePalette.withAlpha(theme.textPrimary, theme.isLight ? 60 : 68));
             for (int i = 0; i < ticks; i++) {
                 double ang = Math.toRadians(i * (360.0 / ticks) - 90.0);
                 boolean major = (i % 5 == 0);
@@ -255,16 +272,18 @@ public class GlassViews {
                 );
             }
 
+            // Track
             trackPaint.setColor(theme.ringTrack);
             trackPaint.setStrokeWidth(stroke);
             c.drawArc(oval, 0f, 360f, false, trackPaint);
 
             int c1 = paused ? theme.warning : theme.accent;
-            int c2 = paused ? ThemePalette.withAlpha(theme.warning, 190) : theme.accentSecondary;
+            int c2 = paused ? ThemePalette.withAlpha(theme.warning, 210) : theme.accentSecondary;
 
-            float sweep = 360f * progress;
-            glowPaint.setColor(ThemePalette.withAlpha(c1, 60));
-            glowPaint.setStrokeWidth(stroke * 1.65f);
+            float sweep = 360f * displayedProgress;
+            float pulseAlpha = 46 + 24 * (float) Math.sin(breathPhase);
+            glowPaint.setColor(ThemePalette.withAlpha(c1, Math.round(pulseAlpha)));
+            glowPaint.setStrokeWidth(stroke * (1.58f + 0.14f * (float) Math.sin(breathPhase)));
             c.drawArc(oval, -90f, sweep, false, glowPaint);
 
             SweepGradient sg = new SweepGradient(cx, cy, new int[] {c1, c2, c1}, new float[] {0f, 0.55f, 1f});
@@ -279,93 +298,22 @@ public class GlassViews {
             double endAng = Math.toRadians(sweep - 90.0);
             float dx = cx + (float) Math.cos(endAng) * r;
             float dy = cy + (float) Math.sin(endAng) * r;
-            dotPaint.setColor(ThemePalette.withAlpha(Color.WHITE, 235));
-            c.drawCircle(dx, dy, stroke * 0.34f, dotPaint);
+            dotPaint.setColor(Color.WHITE);
+            c.drawCircle(dx, dy, stroke * 0.36f, dotPaint);
 
             labelPaint.setColor(paused ? theme.warning : theme.textMuted);
-            labelPaint.setTextSize(dpf(getContext(), 10.5f));
+            labelPaint.setTextSize(dpf(getContext(), 10.5f) * scale);
             labelPaint.setLetterSpacing(0.14f);
-            c.drawText(labelText, cx, cy - dpf(getContext(), 28f), labelPaint);
+            c.drawText(labelText, cx, cy - dpf(getContext(), 28f) * scale, labelPaint);
 
             timePaint.setColor(theme.textPrimary);
-            timePaint.setTextSize(dpf(getContext(), 44f));
-            c.drawText(timeText, cx, cy + dpf(getContext(), 15f), timePaint);
+            float timeSp = (timeText.length() > 5 ? 34f : 42f) * scale;
+            timePaint.setTextSize(dpf(getContext(), timeSp));
+            c.drawText(timeText, cx, cy + dpf(getContext(), 14f) * scale, timePaint);
 
             subPaint.setColor(theme.textSecondary);
-            subPaint.setTextSize(dpf(getContext(), 13f));
-            c.drawText(subText, cx, cy + dpf(getContext(), 40f), subPaint);
-        }
-    }
-
-    /** Mini live theme preview card shown inside Settings. */
-    public static class ThemeCardPreviewView extends View {
-        private final ThemePalette palette;
-        private boolean selected;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-
-        public ThemeCardPreviewView(Context ctx, ThemePalette palette, boolean selected) {
-            super(ctx);
-            this.palette = palette;
-            this.selected = selected;
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            setMeasuredDimension(
-                    resolveSize(dp(getContext(), 120), widthMeasureSpec),
-                    resolveSize(dp(getContext(), 68), heightMeasureSpec)
-            );
-        }
-
-        @Override
-        protected void onDraw(Canvas c) {
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float r = dpf(getContext(), 14f);
-            rect.set(dpf(getContext(), 1.5f), dpf(getContext(), 1.5f), w - dpf(getContext(), 1.5f), h - dpf(getContext(), 1.5f));
-
-            LinearGradient lg = new LinearGradient(0, 0, w, h,
-                    new int[] {palette.bgBase, ThemePalette.withAlpha(palette.orb2, 235), palette.bgBase},
-                    new float[] {0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShader(lg);
-            c.drawRoundRect(rect, r, r, paint);
-            paint.setShader(null);
-
-            paint.setColor(ThemePalette.withAlpha(palette.orb1, 180));
-            c.drawCircle(w * 0.2f, h * 0.25f, h * 0.42f, paint);
-            paint.setColor(ThemePalette.withAlpha(palette.orb3, 170));
-            c.drawCircle(w * 0.85f, h * 0.78f, h * 0.46f, paint);
-
-            float pad = dpf(getContext(), 8f);
-            RectF mini = new RectF(pad, pad + dpf(getContext(), 2f), w - pad, h - pad - dpf(getContext(), 2f));
-            paint.setColor(palette.glassStrong);
-            c.drawRoundRect(mini, dpf(getContext(), 9f), dpf(getContext(), 9f), paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dpf(getContext(), 0.9f));
-            paint.setColor(palette.glassBorder);
-            c.drawRoundRect(mini, dpf(getContext(), 9f), dpf(getContext(), 9f), paint);
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dpf(getContext(), 3.2f));
-            paint.setColor(palette.accent);
-            float rr = dpf(getContext(), 10f);
-            float rcx = mini.left + dpf(getContext(), 18f);
-            float rcy = mini.centerY();
-            c.drawCircle(rcx, rcy, rr, paint);
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(palette.textPrimary);
-            c.drawRoundRect(rcx + rr + dpf(getContext(), 8f), rcy - dpf(getContext(), 5f), mini.right - dpf(getContext(), 12f), rcy - dpf(getContext(), 0.5f), 4f, 4f, paint);
-            paint.setColor(palette.accentSecondary);
-            c.drawRoundRect(rcx + rr + dpf(getContext(), 8f), rcy + dpf(getContext(), 3f), mini.right - dpf(getContext(), 28f), rcy + dpf(getContext(), 7f), 4f, 4f, paint);
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dpf(getContext(), selected ? 2.4f : 1.0f));
-            paint.setColor(selected ? palette.accent : ThemePalette.withAlpha(palette.glassBorder, 140));
-            c.drawRoundRect(rect, r, r, paint);
+            subPaint.setTextSize(dpf(getContext(), 12.5f) * scale);
+            c.drawText(subText, cx, cy + dpf(getContext(), 39f) * scale, subPaint);
         }
     }
 }

@@ -11,6 +11,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -30,9 +32,12 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,6 +45,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
@@ -58,30 +64,33 @@ public class MainActivity extends Activity {
     private ThemePalette theme;
 
     private FrameLayout rootFrame;
-    private GlassViews.AuroraBackgroundView auroraBg;
-    private LinearLayout contentContainer;
+    private ImageView bgImageView;
+    private View bgScrimView;
     private ScrollView scrollView;
+    private LinearLayout contentContainer;
+    private FrameLayout navContainer;
+    private View navIndicator;
     private LinearLayout navBar;
 
     private int activeTab = 0; // 0 = Home, 1 = Notes, 2 = Settings
     private int insetTop = 0;
     private int insetBottom = 0;
+    private int insetIme = 0;
+    private boolean navHiddenForIme = false;
 
-    // Live Home references
     private GlassViews.CountdownRingView liveRing;
     private TextView liveStatusPill;
-    private TextView livePauseBtn;
+    private TextView livePauseLabel;
+    private ImageView livePauseIcon;
     private TextView liveMessagePreview;
 
-    // Notes tab state
     private String searchQuery = "";
     private String activeFilter = "All";
-    private int sortMode = 0; // 0=Recent, 1=Due Soon, 2=Priority
+    private int sortMode = 0;
     private LinearLayout notesListContainer;
     private NoteItem lastTrashed;
 
     private Runnable pendingMicCallback;
-
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override
@@ -102,7 +111,8 @@ public class MainActivity extends Activity {
 
             buildRootShell();
             setupWindow();
-            renderActiveTab();
+            applyThemeBackdrop(false);
+            renderActiveTab(true);
 
             try {
                 if (cfg.remindersEnabled) AlarmScheduler.scheduleNext(this);
@@ -117,7 +127,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             LinearLayout errBox = new LinearLayout(this);
             errBox.setOrientation(LinearLayout.VERTICAL);
-            errBox.setBackgroundColor(Color.parseColor("#0A0D1E"));
+            errBox.setBackgroundColor(Color.parseColor("#0B1020"));
             errBox.setPadding(64, 120, 64, 64);
             TextView title = new TextView(this);
             title.setText("HourFlow Startup Issue");
@@ -156,10 +166,8 @@ public class MainActivity extends Activity {
             intent.setAction(Intent.ACTION_MAIN);
             NoteItem found = NoteStore.getById(this, id);
             if (found != null) {
-                activeTab = 1;
-                renderNavBar();
-                renderActiveTab();
-                handler.postDelayed(() -> openNoteEditor(found, false), 220L);
+                switchToTab(1);
+                handler.postDelayed(() -> openNoteEditor(found, false), 240L);
             }
         }
     }
@@ -167,14 +175,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (auroraBg == null || navBar == null || contentContainer == null) return;
+        if (bgImageView == null || navContainer == null || contentContainer == null) return;
         try {
             cfg = AppConfig.load(this);
             theme = ThemePalette.byId(cfg.themeId);
             applySystemBarAppearance();
-            auroraBg.setTheme(theme);
+            applyThemeBackdrop(false);
             renderNavBar();
-            renderActiveTab();
+            renderActiveTab(false);
             handler.removeCallbacks(ticker);
             handler.post(ticker);
         } catch (Throwable ignored) {}
@@ -193,6 +201,7 @@ public class MainActivity extends Activity {
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             w.setStatusBarColor(Color.TRANSPARENT);
             w.setNavigationBarColor(Color.TRANSPARENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             if (Build.VERSION.SDK_INT >= 30) {
                 w.setDecorFitsSystemWindows(false);
             } else {
@@ -221,42 +230,88 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    private void applyThemeBackdrop(boolean animate) {
+        if (bgImageView == null || bgScrimView == null) return;
+        if (animate) {
+            bgImageView.animate().alpha(0.35f).setDuration(140L).withEndAction(() -> {
+                bgImageView.setImageResource(theme.bgResId);
+                bgScrimView.setBackgroundColor(theme.scrimColor);
+                bgImageView.animate().alpha(1f).setDuration(260L).start();
+            }).start();
+        } else {
+            bgImageView.setImageResource(theme.bgResId);
+            bgScrimView.setBackgroundColor(theme.scrimColor);
+        }
+        // Subtle GPU optical blur on Android 12+ for silky Liquid Glass depth
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                bgImageView.setRenderEffect(RenderEffect.createBlurEffect(10f, 10f, Shader.TileMode.CLAMP));
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private void buildRootShell() {
         rootFrame = new FrameLayout(this);
 
-        auroraBg = new GlassViews.AuroraBackgroundView(this);
-        auroraBg.setTheme(theme);
-        rootFrame.addView(auroraBg, new FrameLayout.LayoutParams(
+        // Layer 0: High-resolution Liquid Glass Wallpaper
+        bgImageView = new ImageView(this);
+        bgImageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        rootFrame.addView(bgImageView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Layer 0.5: Subtle calibrated scrim ensuring crisp WCAG contrast across bright highlights
+        bgScrimView = new View(this);
+        rootFrame.addView(bgScrimView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 1: Responsive centered scrollable content column
         scrollView = new ScrollView(this);
         scrollView.setVerticalScrollBarEnabled(false);
         scrollView.setClipToPadding(false);
 
+        FrameLayout centerWrap = new FrameLayout(this);
         contentContainer = new LinearLayout(this);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
-        scrollView.addView(contentContainer, new FrameLayout.LayoutParams(
+        int maxColW = Math.min(getResources().getDisplayMetrics().widthPixels, dp(580));
+        FrameLayout.LayoutParams cLp = new FrameLayout.LayoutParams(maxColW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.gravity = Gravity.CENTER_HORIZONTAL;
+        centerWrap.addView(contentContainer, cLp);
+
+        scrollView.addView(centerWrap, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         rootFrame.addView(scrollView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Layer 2: Floating Liquid Glass Bottom Navigation Pill (with sliding active capsule)
+        navContainer = new FrameLayout(this);
+        int navW = Math.min(getResources().getDisplayMetrics().widthPixels - dp(40), dp(420));
+        FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(navW, dp(64));
+        navLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        navLp.bottomMargin = dp(16);
+
+        navIndicator = new View(this);
+        navContainer.addView(navIndicator, new FrameLayout.LayoutParams(0, dp(50)));
+
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setGravity(Gravity.CENTER_VERTICAL);
-        FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
-        navLp.gravity = Gravity.BOTTOM;
-        navLp.setMargins(dp(22), 0, dp(22), dp(16));
-        rootFrame.addView(navBar, navLp);
+        navContainer.addView(navBar, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        rootFrame.addView(navContainer, navLp);
+
+        // Full System Bars + Keyboard (IME) Inset Handling — ZERO OVERLAP!
         rootFrame.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
                 insetTop = sys.top;
                 insetBottom = sys.bottom;
+                insetIme = ime.bottom;
             } else {
                 insetTop = insets.getSystemWindowInsetTop();
                 insetBottom = insets.getSystemWindowInsetBottom();
+                insetIme = 0;
             }
             applyInsets();
             return insets;
@@ -268,12 +323,30 @@ public class MainActivity extends Activity {
     }
 
     private void applyInsets() {
-        int topPad = Math.max(dp(14), insetTop + dp(10));
-        int bottomPad = Math.max(dp(106), insetBottom + dp(98));
-        contentContainer.setPadding(dp(18), topPad, dp(18), bottomPad);
-        FrameLayout.LayoutParams navLp = (FrameLayout.LayoutParams) navBar.getLayoutParams();
-        navLp.setMargins(dp(22), 0, dp(22), Math.max(dp(14), insetBottom + dp(10)));
-        navBar.setLayoutParams(navLp);
+        boolean imeOpen = insetIme > dp(80);
+        int topPad = Math.max(dp(16), insetTop + dp(10));
+        int bottomPad = imeOpen
+                ? insetIme + dp(28)
+                : Math.max(dp(106), insetBottom + dp(98));
+        contentContainer.setPadding(dp(16), topPad, dp(16), bottomPad);
+
+        FrameLayout.LayoutParams navLp = (FrameLayout.LayoutParams) navContainer.getLayoutParams();
+        navLp.bottomMargin = Math.max(dp(14), insetBottom + dp(10));
+        navContainer.setLayoutParams(navLp);
+
+        // Smoothly dissolve floating nav bar when keyboard is visible so it NEVER covers inputs!
+        if (imeOpen && !navHiddenForIme) {
+            navHiddenForIme = true;
+            navContainer.animate().alpha(0f).translationY(dp(90)).setDuration(180L)
+                    .withEndAction(() -> {
+                        if (navHiddenForIme) navContainer.setVisibility(View.GONE);
+                    }).start();
+        } else if (!imeOpen && navHiddenForIme) {
+            navHiddenForIme = false;
+            navContainer.setVisibility(View.VISIBLE);
+            navContainer.animate().alpha(1f).translationY(0f).setDuration(240L)
+                    .setInterpolator(new OvershootInterpolator(1.2f)).start();
+        }
     }
 
     private void renderNavBar() {
@@ -282,124 +355,173 @@ public class MainActivity extends Activity {
         bg.setColor(theme.navFill);
         bg.setCornerRadius(dpf(32));
         bg.setStroke(Math.max(1, dp(1.1f)), theme.glassBorder);
-        navBar.setBackground(bg);
-        navBar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        navContainer.setBackground(bg);
+        navContainer.setElevation(dpf(10));
+        navBar.setPadding(dp(7), dp(7), dp(7), dp(7));
 
-        String[] labels = new String[] {"Home", "Notes", "Settings"};
-        String[] icons = new String[] {"◉", "☰", "✦"};
+        navIndicator.setBackground(GlassViews.tintedPill(this, theme.accent, 25,
+                theme.isLight ? 44 : 56, 130));
+
+        final String[] labels = new String[] {"Home", "Notes", "Settings"};
+        final int[] iconRes = new int[] {R.drawable.ic_nav_home, R.drawable.ic_nav_notes, R.drawable.ic_nav_settings};
 
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             boolean selected = (activeTab == i);
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER);
-            if (selected) {
-                item.setBackground(GlassViews.tintedPill(this, theme.accent, 24, theme.isLight ? 42 : 52, 115));
-            }
-            item.setPadding(dp(8), dp(5), dp(8), dp(5));
-            TextView ic = text(icons[i], 15.5f, selected ? theme.accent : theme.textMuted, selected);
-            ic.setGravity(Gravity.CENTER);
-            TextView lb = text(labels[i], 11f, selected ? theme.textPrimary : theme.textMuted, selected);
+            item.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+            ImageView iv = GlassViews.icon(this, iconRes[i],
+                    selected ? theme.accent : theme.textMuted, 20);
+            item.addView(iv);
+
+            TextView lb = text(labels[i], 10.5f,
+                    selected ? theme.textPrimary : theme.textMuted, selected);
             lb.setGravity(Gravity.CENTER);
-            item.addView(ic);
+            lb.setMaxLines(1);
+            lb.setPadding(0, dp(2), 0, 0);
             item.addView(lb);
+
             item.setOnClickListener(v -> {
-                if (activeTab != idx) {
-                    activeTab = idx;
-                    renderNavBar();
-                    renderActiveTab();
-                    scrollView.scrollTo(0, 0);
-                }
+                if (activeTab != idx) switchToTab(idx);
             });
+            GlassViews.attachPressScale(item);
             navBar.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
+
+        // Glide indicator pill smoothly to active tab
+        navContainer.post(() -> {
+            int innerW = navContainer.getWidth() - dp(14);
+            if (innerW <= 0) return;
+            int tabW = innerW / 3;
+            FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
+            ilp.width = tabW;
+            ilp.height = dp(50);
+            ilp.topMargin = dp(7);
+            ilp.leftMargin = dp(7);
+            navIndicator.setLayoutParams(ilp);
+            navIndicator.animate()
+                    .translationX(tabW * activeTab)
+                    .setDuration(260L)
+                    .setInterpolator(new OvershootInterpolator(1.05f))
+                    .start();
+        });
     }
 
-    private void renderActiveTab() {
+    private void switchToTab(int idx) {
+        activeTab = idx;
+        renderNavBar();
+        contentContainer.animate().alpha(0f).translationY(dp(10)).setDuration(110L).withEndAction(() -> {
+            renderActiveTab(true);
+            scrollView.scrollTo(0, 0);
+            contentContainer.setAlpha(1f);
+            contentContainer.setTranslationY(0f);
+        }).start();
+    }
+
+    private void renderActiveTab(boolean animate) {
         contentContainer.removeAllViews();
         liveRing = null;
         liveStatusPill = null;
-        livePauseBtn = null;
+        livePauseLabel = null;
+        livePauseIcon = null;
         liveMessagePreview = null;
         notesListContainer = null;
 
-        if (activeTab == 0) buildHomeTab();
-        else if (activeTab == 1) buildNotesTab();
-        else buildSettingsTab();
+        if (activeTab == 0) buildHomeTab(animate);
+        else if (activeTab == 1) buildNotesTab(animate);
+        else buildSettingsTab(animate);
     }
 
     // ==================== TAB 0: HOME ====================
 
-    private void buildHomeTab() {
+    private void buildHomeTab(boolean animate) {
         long now = System.currentTimeMillis();
         boolean paused = cfg.isPaused(now);
+        int animIdx = 0;
 
         LinearLayout header = row();
+        header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleCol = col();
         titleCol.addView(text(greetingText(), 13f, theme.textSecondary, false));
-        titleCol.addView(text("HourFlow", 29f, theme.textPrimary, true));
+        TextView brand = text("HourFlow", 29f, theme.textPrimary, true);
+        brand.setLetterSpacing(-0.02f);
+        titleCol.addView(brand);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        liveStatusPill = text(paused ? "● PAUSED" : "● ACTIVE", 11f,
+        liveStatusPill = text(paused ? "PAUSED" : "ACTIVE", 11f,
                 paused ? theme.warning : theme.success, true);
         liveStatusPill.setBackground(GlassViews.tintedPill(this,
-                paused ? theme.warning : theme.success, 20, 42, 120));
-        liveStatusPill.setPadding(dp(12), dp(6), dp(12), dp(6));
+                paused ? theme.warning : theme.success, 20, 46, 140));
+        liveStatusPill.setPadding(dp(13), dp(7), dp(13), dp(7));
         liveStatusPill.setOnClickListener(v -> showPauseSheet());
+        GlassViews.attachPressScale(liveStatusPill);
         header.addView(liveStatusPill);
         contentContainer.addView(header);
+        if (animate) GlassViews.animateEntrance(header, animIdx++);
         spacer(contentContainer, 14);
 
+        // Hero Liquid Glass Card
         LinearLayout hero = glassCard(28, true);
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
-        hero.setPadding(dp(18), dp(20), dp(18), dp(20));
+        hero.setPadding(dp(16), dp(18), dp(16), dp(18));
 
         liveRing = new GlassViews.CountdownRingView(this);
-        hero.addView(liveRing, new LinearLayout.LayoutParams(dp(236), dp(236)));
+        int ringPx = GlassViews.responsiveRingSizePx(this);
+        hero.addView(liveRing, new LinearLayout.LayoutParams(ringPx, ringPx));
         refreshCountdownUI();
-        spacer(hero, 12);
+        spacer(hero, 14);
 
+        // Spoken Quote Preview
         long nextMs = cfg.nextAlarmMs > now ? cfg.nextAlarmMs : AlarmScheduler.computeNextTriggerMs(cfg, now);
         LinearLayout quoteBox = col();
         quoteBox.setGravity(Gravity.CENTER_HORIZONTAL);
-        quoteBox.setBackground(GlassViews.tintedPill(this, theme.accent, 18, theme.isLight ? 24 : 28, 70));
-        quoteBox.setPadding(dp(14), dp(9), dp(14), dp(9));
-        quoteBox.addView(text("SPOKEN ANNOUNCEMENT", 9.5f, theme.textMuted, true));
-        spacer(quoteBox, 2);
-        liveMessagePreview = text("\"" + cfg.buildSpeechText(nextMs, this) + "\"", 13f, theme.textPrimary, false);
+        quoteBox.setBackground(GlassViews.inputSurface(this, theme, 18));
+        quoteBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout qHdr = row();
+        qHdr.setGravity(Gravity.CENTER_VERTICAL);
+        qHdr.addView(GlassViews.icon(this, R.drawable.ic_volume, theme.accent, 14), marginRight(0, 6));
+        TextView qLbl = text("SPOKEN ANNOUNCEMENT", 9.5f, theme.textMuted, true);
+        qLbl.setLetterSpacing(0.10f);
+        qHdr.addView(qLbl);
+        quoteBox.addView(qHdr);
+        spacer(quoteBox, 4);
+        liveMessagePreview = text("\"" + cfg.buildSpeechText(nextMs, this) + "\"", 13.5f, theme.textPrimary, false);
         liveMessagePreview.setGravity(Gravity.CENTER);
         quoteBox.addView(liveMessagePreview);
         quoteBox.setOnClickListener(v -> {
             TtsHelper.playAlert(this, cfg, cfg.buildSpeechText(System.currentTimeMillis(), this), true);
             toast("Playing preview…");
         });
+        GlassViews.attachPressScale(quoteBox);
         hero.addView(quoteBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         spacer(hero, 14);
 
+        // Primary Action Row (vector icons + single-line labels, balanced spacing)
         LinearLayout actionRow = row();
-        actionRow.setGravity(Gravity.CENTER);
-        TextView speakBtn = text("▶ Speak", 13.5f, theme.onAccent, true);
-        speakBtn.setGravity(Gravity.CENTER);
-        speakBtn.setBackground(GlassViews.accentPill(this, theme, 22));
-        speakBtn.setPadding(dp(18), dp(11), dp(18), dp(11));
+        LinearLayout speakBtn = solidIconBtn(R.drawable.ic_play, "Speak");
         speakBtn.setOnClickListener(v -> {
             TtsHelper.playAlert(this, cfg, cfg.buildSpeechText(System.currentTimeMillis(), this), true);
             toast("Announcing current time…");
         });
-        actionRow.addView(speakBtn, marginRight(0, 7));
+        actionRow.addView(speakBtn, weightLp(1.1f, 0, 4));
 
-        livePauseBtn = text(paused ? "▶ Resume" : "⏸ Pause", 13f, theme.textPrimary, true);
-        livePauseBtn.setGravity(Gravity.CENTER);
-        livePauseBtn.setBackground(GlassViews.tintedPill(this, theme.textPrimary, 22, theme.isLight ? 16 : 26, 55));
-        livePauseBtn.setPadding(dp(15), dp(11), dp(15), dp(11));
-        livePauseBtn.setOnClickListener(v -> showPauseSheet());
-        actionRow.addView(livePauseBtn, marginRight(0, 7));
+        LinearLayout pauseBtn = row();
+        pauseBtn.setGravity(Gravity.CENTER);
+        pauseBtn.setBackground(GlassViews.inputSurface(this, theme, 20));
+        pauseBtn.setPadding(dp(10), dp(12), dp(10), dp(12));
+        livePauseIcon = GlassViews.icon(this, paused ? R.drawable.ic_play : R.drawable.ic_pause, theme.textPrimary, 16);
+        pauseBtn.addView(livePauseIcon, marginRight(0, 6));
+        livePauseLabel = text(paused ? "Resume" : "Pause", 13f, theme.textPrimary, true);
+        livePauseLabel.setMaxLines(1);
+        pauseBtn.addView(livePauseLabel);
+        pauseBtn.setOnClickListener(v -> showPauseSheet());
+        GlassViews.attachPressScale(pauseBtn);
+        actionRow.addView(pauseBtn, weightLp(1f, 4, 4));
 
-        TextView testBtn = text("♪ Test", 13f, theme.textPrimary, true);
-        testBtn.setGravity(Gravity.CENTER);
-        testBtn.setBackground(GlassViews.tintedPill(this, theme.accent, 22, 30, 80));
-        testBtn.setPadding(dp(13), dp(11), dp(13), dp(11));
+        LinearLayout testBtn = glassIconBtn(R.drawable.ic_bell, "Test", theme.accent);
         testBtn.setOnClickListener(v -> {
             long cur = System.currentTimeMillis();
             String msg = cfg.buildSpeechText(cur, this);
@@ -407,46 +529,54 @@ public class MainActivity extends Activity {
             TtsHelper.playAlert(this, cfg, msg, true);
             toast("Test alert & voice sent");
         });
-        actionRow.addView(testBtn);
-        hero.addView(actionRow);
+        actionRow.addView(testBtn, weightLp(0.95f, 4, 0));
+
+        hero.addView(actionRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         contentContainer.addView(hero);
+        if (animate) GlassViews.animateEntrance(hero, animIdx++);
         spacer(contentContainer, 12);
 
-        // Quick Capture Row (+ Note & Record Voice)
+        // Quick Capture Row
         LinearLayout capRow = row();
-        capRow.addView(actionChip("+ Quick Note", theme.accent, () -> openNoteEditor(null, false)), weightLp(1f, 0, 5));
-        capRow.addView(actionChip("● Record Voice", theme.danger, () -> openNoteEditor(null, true)), weightLp(1f, 5, 0));
+        LinearLayout qNote = glassIconBtn(R.drawable.ic_plus, "Quick Note", theme.accent);
+        qNote.setOnClickListener(v -> openNoteEditor(null, false));
+        capRow.addView(qNote, weightLp(1f, 0, 5));
+
+        LinearLayout qRec = glassIconBtn(R.drawable.ic_mic, "Record Voice", theme.danger);
+        qRec.setOnClickListener(v -> openNoteEditor(null, true));
+        capRow.addView(qRec, weightLp(1f, 5, 0));
         contentContainer.addView(capRow);
+        if (animate) GlassViews.animateEntrance(capRow, animIdx++);
         spacer(contentContainer, 12);
 
-        // 3-stat strip
+        // 3-Stat Strip
         int openTasks = NoteStore.openTaskCount(this);
         LinearLayout statRow = row();
         statRow.addView(miniStatCard("FREQUENCY", cfg.formattedInterval(),
-                cfg.alignToHour ? "clock-aligned" : "rolling", theme.accent), weightLp(1f, 0, 5));
+                cfg.alignToHour ? "clock-aligned" : "rolling", theme.accent), weightLp(1f, 0, 4));
         LinearLayout taskStat = miniStatCard("OPEN TASKS", String.valueOf(openTasks),
-                openTasks == 1 ? "pending" : "pending", openTasks > 0 ? theme.warning : theme.success);
+                "tap to view", openTasks > 0 ? theme.warning : theme.success);
         taskStat.setOnClickListener(v -> {
             activeFilter = "Open Tasks";
-            activeTab = 1;
-            renderNavBar();
-            renderActiveTab();
-            scrollView.scrollTo(0, 0);
+            switchToTab(1);
         });
-        statRow.addView(taskStat, weightLp(1f, 5, 5));
+        GlassViews.attachPressScale(taskStat);
+        statRow.addView(taskStat, weightLp(1f, 4, 4));
         statRow.addView(miniStatCard("VOICE", cfg.ttsEnabled ? "On" : "Off",
-                cfg.chimeEnabled ? AppConfig.chimeLabel(cfg.chimeSound) : "No chime", theme.accentSecondary), weightLp(1f, 5, 0));
+                cfg.chimeEnabled ? AppConfig.chimeLabel(cfg.chimeSound) : "No chime", theme.accentSecondary), weightLp(1f, 4, 0));
         contentContainer.addView(statRow);
+        if (animate) GlassViews.animateEntrance(statRow, animIdx++);
         spacer(contentContainer, 12);
 
-        // Upcoming schedule
+        // Upcoming Schedule Card
         List<Long> upcoming = AlarmScheduler.computeUpcoming(cfg, now, 4);
         LinearLayout upCard = glassCard(22, false);
         upCard.setPadding(dp(16), dp(14), dp(16), dp(14));
         upCard.addView(text("Upcoming Announcements", 14f, theme.textPrimary, true));
-        spacer(upCard, 8);
+        spacer(upCard, 10);
         if (upcoming.isEmpty()) {
-            upCard.addView(text("Reminders paused or off.", 12f, theme.textSecondary, false));
+            upCard.addView(text("Reminders paused or off.", 12.5f, theme.textSecondary, false));
         } else {
             SimpleDateFormat tf = new SimpleDateFormat("h:mm a", Locale.getDefault());
             LinearLayout cr = row();
@@ -454,14 +584,16 @@ public class MainActivity extends Activity {
                 TextView p = text(tf.format(new Date(upcoming.get(i))), 11f,
                         i == 0 ? theme.accent : theme.textPrimary, i == 0);
                 p.setGravity(Gravity.CENTER);
-                p.setBackground(i == 0 ? GlassViews.tintedPill(this, theme.accent, 14, 42, 125)
-                        : GlassViews.tintedPill(this, theme.textPrimary, 14, theme.isLight ? 12 : 20, 38));
-                p.setPadding(dp(4), dp(8), dp(4), dp(8));
+                p.setMaxLines(1);
+                p.setBackground(i == 0 ? GlassViews.tintedPill(this, theme.accent, 14, 46, 135)
+                        : GlassViews.inputSurface(this, theme, 14));
+                p.setPadding(dp(4), dp(9), dp(4), dp(9));
                 cr.addView(p, weightLp(1f, i == 0 ? 0 : 3, i == 3 ? 0 : 3));
             }
             upCard.addView(cr);
         }
         contentContainer.addView(upCard);
+        if (animate) GlassViews.animateEntrance(upCard, animIdx);
     }
 
     private void refreshCountdownUI() {
@@ -469,19 +601,21 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         boolean paused = cfg.isPaused(now);
         if (liveStatusPill != null) {
-            liveStatusPill.setText(paused ? "● PAUSED" : "● ACTIVE");
+            liveStatusPill.setText(paused ? "PAUSED" : "ACTIVE");
             liveStatusPill.setTextColor(paused ? theme.warning : theme.success);
             liveStatusPill.setBackground(GlassViews.tintedPill(this,
-                    paused ? theme.warning : theme.success, 20, 42, 120));
+                    paused ? theme.warning : theme.success, 20, 46, 140));
         }
-        if (livePauseBtn != null) livePauseBtn.setText(paused ? "▶ Resume" : "⏸ Pause");
+        if (livePauseLabel != null) livePauseLabel.setText(paused ? "Resume" : "Pause");
+        if (livePauseIcon != null) livePauseIcon.setImageResource(paused ? R.drawable.ic_play : R.drawable.ic_pause);
+
         if (paused) {
             if (!cfg.remindersEnabled) {
-                liveRing.update(theme, 0.12f, "OFF", "REMINDERS OFF", "Tap Resume to enable", true);
+                liveRing.update(theme, 0.10f, "OFF", "REMINDERS OFF", "Tap Resume", true);
             } else {
                 long rem = Math.max(0L, cfg.pausedUntilMs - now);
                 String until = new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(cfg.pausedUntilMs));
-                liveRing.update(theme, 0.2f, formatDuration(rem), "PAUSED UNTIL", until, true);
+                liveRing.update(theme, 0.20f, formatDuration(rem), "PAUSED UNTIL", until, true);
             }
             return;
         }
@@ -502,40 +636,53 @@ public class MainActivity extends Activity {
 
     // ==================== TAB 1: NOTES & TASKS ====================
 
-    private void buildNotesTab() {
+    private void buildNotesTab(boolean animate) {
+        int animIdx = 0;
         LinearLayout hdr = row();
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.addView(text("Notes & Tasks", 26f, theme.textPrimary, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = text("Notes & Tasks", 27f, theme.textPrimary, true);
+        t.setLetterSpacing(-0.02f);
+        hdr.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         String[] sortNames = new String[] {"Recent", "Due Soon", "Priority"};
-        TextView sortBtn = text("⇅ " + sortNames[sortMode], 11.5f, theme.accent, true);
-        sortBtn.setBackground(GlassViews.tintedPill(this, theme.accent, 16, 34, 95));
-        sortBtn.setPadding(dp(11), dp(6), dp(11), dp(6));
+        LinearLayout sortBtn = glassIconBtn(R.drawable.ic_sort, sortNames[sortMode], theme.accent);
+        sortBtn.setPadding(dp(11), dp(8), dp(11), dp(8));
         sortBtn.setOnClickListener(v -> {
             sortMode = (sortMode + 1) % 3;
-            renderActiveTab();
+            renderActiveTab(false);
         });
         hdr.addView(sortBtn);
         contentContainer.addView(hdr);
-        spacer(contentContainer, 10);
+        if (animate) GlassViews.animateEntrance(hdr, animIdx++);
+        spacer(contentContainer, 12);
 
-        // Quick Capture Row
         LinearLayout capRow = row();
-        capRow.addView(actionChip("+ New Note / Task", theme.accent, () -> openNoteEditor(null, false)), weightLp(1.25f, 0, 5));
-        capRow.addView(actionChip("● Record Voice", theme.danger, () -> openNoteEditor(null, true)), weightLp(1f, 5, 0));
-        contentContainer.addView(capRow);
-        spacer(contentContainer, 10);
+        LinearLayout newNoteBtn = solidIconBtn(R.drawable.ic_plus, "New Note / Task");
+        newNoteBtn.setOnClickListener(v -> openNoteEditor(null, false));
+        capRow.addView(newNoteBtn, weightLp(1.2f, 0, 5));
 
-        // Search bar
+        LinearLayout recBtn = glassIconBtn(R.drawable.ic_mic, "Record", theme.danger);
+        recBtn.setOnClickListener(v -> openNoteEditor(null, true));
+        capRow.addView(recBtn, weightLp(0.95f, 5, 0));
+        contentContainer.addView(capRow);
+        if (animate) GlassViews.animateEntrance(capRow, animIdx++);
+        spacer(contentContainer, 12);
+
+        // Search input with vector icon
+        LinearLayout searchWrap = row();
+        searchWrap.setGravity(Gravity.CENTER_VERTICAL);
+        searchWrap.setBackground(GlassViews.inputSurface(this, theme, 18));
+        searchWrap.setPadding(dp(12), dp(2), dp(12), dp(2));
+        searchWrap.addView(GlassViews.icon(this, R.drawable.ic_search, theme.textMuted, 18), marginRight(0, 8));
         final EditText search = new EditText(this);
-        search.setHint("Search notes, transcripts, projects, owners…");
+        search.setHint("Search notes, transcripts, projects…");
         search.setText(searchQuery);
         search.setHintTextColor(theme.textMuted);
         search.setTextColor(theme.textPrimary);
-        search.setTextSize(13.5f);
+        search.setTextSize(14f);
         search.setSingleLine(true);
-        search.setBackground(GlassViews.tintedPill(this, theme.textPrimary, 18, theme.isLight ? 165 : 24, 48));
-        search.setPadding(dp(14), dp(10), dp(14), dp(10));
+        search.setBackground(null);
+        search.setPadding(0, dp(10), 0, dp(10));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -544,45 +691,47 @@ public class MainActivity extends Activity {
                 refreshNotesList();
             }
         });
-        contentContainer.addView(search);
+        searchWrap.addView(search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        contentContainer.addView(searchWrap);
+        if (animate) GlassViews.animateEntrance(searchWrap, animIdx++);
         spacer(contentContainer, 10);
 
-        // Filter chips
+        // Filter Chips
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = row();
         String[] filters = new String[] {"All", "Open Tasks", "Overdue", "High", "Audio", "Today", "Done", "Archived"};
         for (String f : filters) {
             boolean sel = f.equals(activeFilter);
-            TextView c = text(f, 11.5f, sel ? theme.onAccent : theme.textSecondary, sel);
-            c.setBackground(sel ? GlassViews.accentPill(this, theme, 18)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 18, theme.isLight ? 14 : 20, 38));
-            c.setPadding(dp(13), dp(7), dp(13), dp(7));
-            c.setOnClickListener(v -> {
-                activeFilter = f;
-                renderActiveTab();
-            });
+            TextView c = text(f, 12f, sel ? theme.onAccent : theme.textSecondary, sel);
+            c.setMaxLines(1);
+            c.setBackground(sel ? GlassViews.accentPill(this, theme, 18) : GlassViews.inputSurface(this, theme, 18));
+            c.setPadding(dp(14), dp(8), dp(14), dp(8));
+            c.setOnClickListener(v -> { activeFilter = f; renderActiveTab(false); });
+            GlassViews.attachPressScale(c);
             chips.addView(c, marginRight(0, 7));
         }
         hsv.addView(chips);
         contentContainer.addView(hsv);
         spacer(contentContainer, 12);
 
-        // Undo Trash Banner if available
         if (lastTrashed != null) {
             LinearLayout undoBar = row();
             undoBar.setGravity(Gravity.CENTER_VERTICAL);
-            undoBar.setBackground(GlassViews.tintedPill(this, theme.warning, 16, 48, 130));
-            undoBar.setPadding(dp(12), dp(9), dp(12), dp(9));
-            undoBar.addView(text("Moved to Trash: " + lastTrashed.displayTitle(), 12f, theme.textPrimary, false),
-                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView undoBtn = text("UNDO", 12f, theme.accent, true);
+            undoBar.setBackground(GlassViews.tintedPill(this, theme.warning, 16, 48, 140));
+            undoBar.setPadding(dp(14), dp(10), dp(14), dp(10));
+            TextView msg = text("Moved to Trash: " + lastTrashed.displayTitle(), 12.5f, theme.textPrimary, false);
+            msg.setMaxLines(1);
+            msg.setEllipsize(TextUtils.TruncateAt.END);
+            undoBar.addView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView undoBtn = text("UNDO", 12.5f, theme.accent, true);
+            undoBtn.setPadding(dp(10), 0, 0, 0);
             undoBtn.setOnClickListener(v -> {
                 NoteStore.restore(this, lastTrashed.id);
                 AlarmScheduler.scheduleTaskAlarm(this, lastTrashed);
                 lastTrashed = null;
                 HourFlowWidgetProvider.updateAll(this);
-                renderActiveTab();
+                renderActiveTab(false);
                 toast("Restored");
             });
             undoBar.addView(undoBtn);
@@ -603,10 +752,12 @@ public class MainActivity extends Activity {
         if (items.isEmpty()) {
             LinearLayout empty = glassCard(22, false);
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(20), dp(26), dp(20), dp(26));
-            empty.addView(text("No items here yet", 15f, theme.textPrimary, true));
+            empty.setPadding(dp(22), dp(28), dp(22), dp(28));
+            empty.addView(GlassViews.icon(this, R.drawable.ic_nav_notes, theme.accent, 34));
+            spacer(empty, 10);
+            empty.addView(text("No notes or tasks yet", 15.5f, theme.textPrimary, true));
             spacer(empty, 4);
-            TextView sub = text("Tap \"+ New Note / Task\" or \"● Record Voice\" to capture ideas, voice memos, or action items.",
+            TextView sub = text("Tap New Note / Task or Record above to capture ideas, voice memos, or action items.",
                     12.5f, theme.textSecondary, false);
             sub.setGravity(Gravity.CENTER);
             empty.addView(sub);
@@ -615,8 +766,10 @@ public class MainActivity extends Activity {
         }
 
         long now = System.currentTimeMillis();
-        for (NoteItem n : items) {
-            notesListContainer.addView(noteCard(n, now));
+        for (int i = 0; i < items.size(); i++) {
+            LinearLayout c = noteCard(items.get(i), now);
+            notesListContainer.addView(c);
+            GlassViews.animateEntrance(c, Math.min(i, 6));
             spacer(notesListContainer, 9);
         }
     }
@@ -633,14 +786,17 @@ public class MainActivity extends Activity {
         bg.setColor(stripeColor);
         bg.setCornerRadius(dpf(4));
         bar.setBackground(bg);
-        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(4), dp(48));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(dp(4), dp(46));
         bLp.rightMargin = dp(10);
         card.addView(bar, bLp);
 
         if (n.isTask) {
             boolean done = NoteItem.STATUS_DONE.equals(n.status);
-            TextView chk = text(done ? "☑" : "☐", 19f, done ? theme.success : theme.textSecondary, true);
-            chk.setPadding(dp(2), dp(4), dp(10), dp(4));
+            ImageView chk = GlassViews.icon(this,
+                    done ? R.drawable.ic_check_circle : R.drawable.ic_circle_empty,
+                    done ? theme.success : theme.textSecondary, 22);
+            chk.setPadding(dp(4), dp(8), dp(10), dp(8));
+            chk.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(38)));
             chk.setOnClickListener(v -> {
                 n.status = done ? NoteItem.STATUS_TODO : NoteItem.STATUS_DONE;
                 if (!done) n.reminderAtMs = 0L;
@@ -656,24 +812,32 @@ public class MainActivity extends Activity {
         LinearLayout mid = col();
         LinearLayout top = row();
         top.setGravity(Gravity.CENTER_VERTICAL);
-        if (n.isPinned) top.addView(text("★ ", 12f, theme.warning, true));
-        TextView title = text(n.displayTitle(), 14f,
+        if (n.isPinned) {
+            top.addView(GlassViews.icon(this, R.drawable.ic_pin_filled, theme.warning, 14), marginRight(0, 5));
+        }
+        TextView title = text(n.displayTitle(), 14.5f,
                 (n.isTask && NoteItem.STATUS_DONE.equals(n.status)) ? theme.textMuted : theme.textPrimary, true);
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (n.hasAudio()) {
-            TextView ac = text("♪ " + NoteItem.formatDuration(n.audioDurationMs), 10.5f, theme.danger, true);
-            ac.setBackground(GlassViews.tintedPill(this, theme.danger, 10, 32, 95));
-            ac.setPadding(dp(7), dp(2), dp(7), dp(2));
-            top.addView(ac);
+            LinearLayout ac = row();
+            ac.setGravity(Gravity.CENTER_VERTICAL);
+            ac.setBackground(GlassViews.tintedPill(this, theme.danger, 12, 36, 110));
+            ac.setPadding(dp(7), dp(3), dp(7), dp(3));
+            ac.addView(GlassViews.icon(this, R.drawable.ic_music, theme.danger, 11), marginRight(0, 4));
+            ac.addView(text(NoteItem.formatDuration(n.audioDurationMs), 10.5f, theme.danger, true));
+            LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            acLp.leftMargin = dp(6);
+            top.addView(ac, acLp);
         }
         mid.addView(top);
 
         String preview = !n.body.isEmpty() ? n.body : n.transcript;
         if (preview != null && !preview.trim().isEmpty()) {
-            spacer(mid, 2);
-            TextView pv = text(preview.trim(), 12f, theme.textSecondary, false);
+            spacer(mid, 3);
+            TextView pv = text(preview.trim(), 12.5f, theme.textSecondary, false);
             pv.setMaxLines(2);
             pv.setEllipsize(TextUtils.TruncateAt.END);
             mid.addView(pv);
@@ -682,63 +846,142 @@ public class MainActivity extends Activity {
         spacer(mid, 5);
         LinearLayout meta = row();
         meta.setGravity(Gravity.CENTER_VERTICAL);
-        meta.addView(text(n.category, 10.5f, NoteItem.categoryColor(n.category), true), marginRight(0, 8));
-        if (!n.project.isEmpty()) meta.addView(text("• " + n.project, 10.5f, theme.textMuted, false), marginRight(0, 8));
-        if (!n.delegateTo.isEmpty()) meta.addView(text("• @" + n.delegateTo, 10.5f, theme.accent, false), marginRight(0, 8));
-        if (!n.checklist.isEmpty()) {
-            meta.addView(text("• " + n.checklistDoneCount() + "/" + n.checklist.size() + " items",
-                    10.5f, theme.textSecondary, false), marginRight(0, 8));
+        TextView cat = text(n.category, 11f, NoteItem.categoryColor(n.category), true);
+        cat.setMaxLines(1);
+        meta.addView(cat, marginRight(0, 8));
+        if (!n.project.isEmpty()) {
+            TextView pr = text("• " + n.project, 11f, theme.textMuted, false);
+            pr.setMaxLines(1);
+            pr.setEllipsize(TextUtils.TruncateAt.END);
+            meta.addView(pr, marginRight(0, 8));
         }
         if (n.dueAtMs > 0L) {
             boolean over = n.isOverdue(now);
-            meta.addView(text((over ? "⚠ " : "") + NoteItem.formatShortDue(n.dueAtMs),
-                    10.5f, over ? theme.danger : theme.textMuted, over));
+            TextView dv = text(NoteItem.formatShortDue(n.dueAtMs), 11f,
+                    over ? theme.danger : theme.textMuted, over);
+            dv.setMaxLines(1);
+            meta.addView(dv);
         }
         mid.addView(meta);
         card.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         card.setOnClickListener(v -> openNoteEditor(n, false));
+        GlassViews.attachPressScale(card);
         return card;
     }
 
     private void openNoteEditor(NoteItem existing, boolean autoRecord) {
-        NoteEditorDialog dlg = new NoteEditorDialog(this, theme, existing, autoRecord,
-                new NoteEditorDialog.Callbacks() {
-                    @Override public void onSaved(NoteItem item) {
-                        if (activeTab == 1) refreshNotesList();
-                        else renderActiveTab();
-                    }
-                    @Override public void onDeleted(NoteItem item) {
-                        lastTrashed = item;
-                        HourFlowWidgetProvider.updateAll(MainActivity.this);
-                        renderActiveTab();
-                        handler.postDelayed(() -> {
-                            lastTrashed = null;
-                        }, 8000L);
-                    }
-                    @Override public void onRequestMicPermission(Runnable onGranted) {
-                        pendingMicCallback = onGranted;
-                        requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
-                    }
-                    @Override public boolean hasMicPermission() {
-                        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
-                    }
-                });
-        dlg.show();
+        new NoteEditorDialog(this, theme, existing, autoRecord, new NoteEditorDialog.Callbacks() {
+            @Override public void onSaved(NoteItem item) {
+                if (activeTab == 1) refreshNotesList();
+                else renderActiveTab(false);
+            }
+            @Override public void onDeleted(NoteItem item) {
+                lastTrashed = item;
+                HourFlowWidgetProvider.updateAll(MainActivity.this);
+                renderActiveTab(false);
+                handler.postDelayed(() -> lastTrashed = null, 8000L);
+            }
+            @Override public void onRequestMicPermission(Runnable onGranted) {
+                pendingMicCallback = onGranted;
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+            }
+            @Override public boolean hasMicPermission() {
+                return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+            }
+        }).show();
     }
 
     // ==================== TAB 2: SETTINGS ====================
 
-    private void buildSettingsTab() {
-        contentContainer.addView(text("Settings", 27f, theme.textPrimary, true));
+    private void buildSettingsTab(boolean animate) {
+        int animIdx = 0;
+        TextView h = text("Settings", 27f, theme.textPrimary, true);
+        h.setLetterSpacing(-0.02f);
+        contentContainer.addView(h);
         spacer(contentContainer, 14);
 
-        // 1. CUSTOM SPOKEN MESSAGE
+        // 1. THEME STUDIO (FRONT & CENTER — actual Liquid Glass wallpaper previews!)
+        LinearLayout themeCard = glassCard(24, true);
+        themeCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        themeCard.addView(text("Liquid Glass Themes", 16f, theme.textPrimary, true));
+        spacer(themeCard, 3);
+        themeCard.addView(text("Tap any wallpaper theme to transform HourFlow live.", 12f, theme.textSecondary, false));
+        spacer(themeCard, 12);
+
+        for (int i = 0; i < ThemePalette.ALL.length; i += 2) {
+            LinearLayout gridRow = row();
+            for (int j = 0; j < 2 && (i + j) < ThemePalette.ALL.length; j++) {
+                final ThemePalette p = ThemePalette.ALL[i + j];
+                boolean selected = p.id.equals(theme.id);
+                FrameLayout swatch = new FrameLayout(this);
+                GradientDrawable border = new GradientDrawable();
+                border.setCornerRadius(dpf(18));
+                border.setColor(p.bgBase);
+                border.setStroke(dp(selected ? 2.5f : 1.0f), selected ? p.accent : theme.glassBorder);
+                swatch.setBackground(border);
+                swatch.setClipToOutline(true);
+
+                ImageView img = new ImageView(this);
+                img.setImageResource(p.bgResId);
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                swatch.addView(img, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(88)));
+
+                View sc = new View(this);
+                sc.setBackgroundColor(p.isLight ? 0x38FFFFFF : 0x52000000);
+                swatch.addView(sc, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(88)));
+
+                LinearLayout overlay = col();
+                overlay.setGravity(Gravity.BOTTOM);
+                overlay.setPadding(dp(10), dp(10), dp(10), dp(9));
+                TextView nm = text(p.name, 12.5f, p.textPrimary, true);
+                nm.setMaxLines(1);
+                overlay.addView(nm);
+                TextView tg = text(p.tagline, 10f, p.textSecondary, false);
+                tg.setMaxLines(1);
+                overlay.addView(tg);
+                swatch.addView(overlay, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(88)));
+
+                if (selected) {
+                    ImageView check = GlassViews.icon(this, R.drawable.ic_check_circle, p.accent, 20);
+                    FrameLayout.LayoutParams chLp = new FrameLayout.LayoutParams(dp(20), dp(20));
+                    chLp.gravity = Gravity.TOP | Gravity.END;
+                    chLp.setMargins(0, dp(8), dp(8), 0);
+                    swatch.addView(check, chLp);
+                }
+
+                swatch.setOnClickListener(v -> {
+                    cfg.themeId = p.id;
+                    cfg.save(this);
+                    theme = p;
+                    applySystemBarAppearance();
+                    applyThemeBackdrop(true);
+                    renderNavBar();
+                    renderActiveTab(false);
+                    toast("Theme: " + p.name);
+                });
+                GlassViews.attachPressScale(swatch);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(88), 1f);
+                slp.leftMargin = dp(j == 0 ? 0 : 5);
+                slp.rightMargin = dp(j == 0 ? 5 : 0);
+                gridRow.addView(swatch, slp);
+            }
+            themeCard.addView(gridRow);
+            if (i + 2 < ThemePalette.ALL.length) spacer(themeCard, 10);
+        }
+        contentContainer.addView(themeCard);
+        if (animate) GlassViews.animateEntrance(themeCard, animIdx++);
+        spacer(contentContainer, 14);
+
+        // 2. CUSTOM SPOKEN MESSAGE
         LinearLayout msgCard = glassCard(24, true);
         msgCard.setPadding(dp(16), dp(16), dp(16), dp(16));
         msgCard.addView(text("What Should I Say?", 16f, theme.textPrimary, true));
         spacer(msgCard, 3);
-        msgCard.addView(text("Use {time}, {hour}, {day}, or opt-in task tokens {task_count} & {top_task}.", 11.5f, theme.textSecondary, false));
+        msgCard.addView(text("Use {time}, {hour}, {day}, {task_count}, or {top_task}.", 12f, theme.textSecondary, false));
         spacer(msgCard, 10);
 
         final EditText msgInput = new EditText(this);
@@ -749,7 +992,7 @@ public class MainActivity extends Activity {
         msgInput.setTextSize(14f);
         msgInput.setMinLines(2);
         msgInput.setGravity(Gravity.TOP | Gravity.START);
-        msgInput.setBackground(GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 160 : 24, 52));
+        msgInput.setBackground(GlassViews.inputSurface(this, theme, 16));
         msgInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         msgCard.addView(msgInput);
         spacer(msgCard, 8);
@@ -758,7 +1001,7 @@ public class MainActivity extends Activity {
                 ? cfg.nextAlarmMs
                 : AlarmScheduler.computeNextTriggerMs(cfg, System.currentTimeMillis());
         final TextView livePreview = text("Will say: \"" + cfg.buildSpeechText(previewMs, this) + "\"",
-                12f, theme.accent, true);
+                12.5f, theme.accent, true);
         msgCard.addView(livePreview);
 
         msgInput.addTextChangedListener(new TextWatcher() {
@@ -772,16 +1015,15 @@ public class MainActivity extends Activity {
         });
         spacer(msgCard, 10);
 
-        msgCard.addView(text("INSERT TOKEN", 9.5f, theme.textMuted, true));
-        spacer(msgCard, 5);
         HorizontalScrollView thsv = new HorizontalScrollView(this);
         thsv.setHorizontalScrollBarEnabled(false);
         LinearLayout tokRow = row();
         String[] tokens = new String[] {"{time}", "{hour}", "{day}", "{task_count}", "{top_task}"};
         for (String tok : tokens) {
             TextView tc = text("+ " + tok, 11.5f, theme.accent, true);
-            tc.setBackground(GlassViews.tintedPill(this, theme.accent, 14, 34, 95));
-            tc.setPadding(dp(11), dp(7), dp(11), dp(7));
+            tc.setMaxLines(1);
+            tc.setBackground(GlassViews.tintedPill(this, theme.accent, 14, 38, 105));
+            tc.setPadding(dp(12), dp(7), dp(12), dp(7));
             tc.setOnClickListener(v -> {
                 int pos = Math.max(0, msgInput.getSelectionStart());
                 String cur = msgInput.getText().toString();
@@ -790,16 +1032,14 @@ public class MainActivity extends Activity {
                 msgInput.setText(next);
                 msgInput.setSelection(Math.min(next.length(), pos + tok.length() + 1));
             });
+            GlassViews.attachPressScale(tc);
             tokRow.addView(tc, marginRight(0, 6));
         }
         thsv.addView(tokRow);
         msgCard.addView(thsv);
         spacer(msgCard, 10);
 
-        TextView hearBtn = text("▶ Hear Preview", 13.5f, theme.onAccent, true);
-        hearBtn.setGravity(Gravity.CENTER);
-        hearBtn.setBackground(GlassViews.accentPill(this, theme, 20));
-        hearBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout hearBtn = solidIconBtn(R.drawable.ic_play, "Hear Preview");
         hearBtn.setOnClickListener(v -> {
             TtsHelper.playAlert(this, cfg, cfg.buildSpeechText(System.currentTimeMillis(), this), true);
             toast("Speaking preview…");
@@ -817,10 +1057,11 @@ public class MainActivity extends Activity {
             boolean sel = Math.abs(cfg.ttsRate - r) < 0.05f;
             TextView pill = text(speedLabels[i], 12f, sel ? theme.onAccent : theme.textPrimary, true);
             pill.setGravity(Gravity.CENTER);
-            pill.setBackground(sel ? GlassViews.accentPill(this, theme, 16)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 14 : 22, 42));
-            pill.setPadding(dp(6), dp(8), dp(6), dp(8));
-            pill.setOnClickListener(v -> { cfg.ttsRate = r; cfg.save(this); renderActiveTab(); });
+            pill.setMaxLines(1);
+            pill.setBackground(sel ? GlassViews.accentPill(this, theme, 16) : GlassViews.inputSurface(this, theme, 16));
+            pill.setPadding(dp(6), dp(9), dp(6), dp(9));
+            pill.setOnClickListener(v -> { cfg.ttsRate = r; cfg.save(this); renderActiveTab(false); });
+            GlassViews.attachPressScale(pill);
             spRow.addView(pill, weightLp(1f, i == 0 ? 0 : 3, i == speeds.length - 1 ? 0 : 3));
         }
         msgCard.addView(spRow);
@@ -836,20 +1077,22 @@ public class MainActivity extends Activity {
             boolean sel = Math.abs(cfg.ttsPitch - pt) < 0.05f;
             TextView pill = text(pitchLabels[i], 12f, sel ? theme.onAccent : theme.textPrimary, true);
             pill.setGravity(Gravity.CENTER);
-            pill.setBackground(sel ? GlassViews.accentPill(this, theme, 16)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 14 : 22, 42));
-            pill.setPadding(dp(6), dp(8), dp(6), dp(8));
-            pill.setOnClickListener(v -> { cfg.ttsPitch = pt; cfg.save(this); renderActiveTab(); });
+            pill.setMaxLines(1);
+            pill.setBackground(sel ? GlassViews.accentPill(this, theme, 16) : GlassViews.inputSurface(this, theme, 16));
+            pill.setPadding(dp(6), dp(9), dp(6), dp(9));
+            pill.setOnClickListener(v -> { cfg.ttsPitch = pt; cfg.save(this); renderActiveTab(false); });
+            GlassViews.attachPressScale(pill);
             ptRow.addView(pill, weightLp(1f, i == 0 ? 0 : 4, i == pitches.length - 1 ? 0 : 4));
         }
         msgCard.addView(ptRow);
         contentContainer.addView(msgCard);
+        if (animate) GlassViews.animateEntrance(msgCard, animIdx++);
         spacer(contentContainer, 14);
 
-        // 2. FREQUENCY & SCHEDULE
+        // 3. FREQUENCY & ACTIVE HOURS
         LinearLayout schedCard = glassCard(24, true);
         schedCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        schedCard.addView(text("Frequency & Active Hours", 15.5f, theme.textPrimary, true));
+        schedCard.addView(text("Frequency & Active Hours", 16f, theme.textPrimary, true));
         spacer(schedCard, 10);
         int[] intervals = new int[] {15, 30, 45, 60, 90, 120};
         LinearLayout ivRow = row();
@@ -859,33 +1102,33 @@ public class MainActivity extends Activity {
             TextView pill = text(mins >= 60 ? (mins % 60 == 0 ? (mins / 60) + "h" : "1.5h") : mins + "m",
                     12f, sel ? theme.onAccent : theme.textPrimary, true);
             pill.setGravity(Gravity.CENTER);
-            pill.setBackground(sel ? GlassViews.accentPill(this, theme, 16)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 14 : 22, 42));
-            pill.setPadding(dp(4), dp(8), dp(4), dp(8));
+            pill.setMaxLines(1);
+            pill.setBackground(sel ? GlassViews.accentPill(this, theme, 16) : GlassViews.inputSurface(this, theme, 16));
+            pill.setPadding(dp(4), dp(9), dp(4), dp(9));
             pill.setOnClickListener(v -> {
-                cfg.intervalMinutes = mins;
-                cfg.save(this);
-                AlarmScheduler.scheduleNext(this);
-                renderActiveTab();
+                cfg.intervalMinutes = mins; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
             });
+            GlassViews.attachPressScale(pill);
             ivRow.addView(pill, weightLp(1f, i == 0 ? 0 : 3, i == intervals.length - 1 ? 0 : 3));
         }
         schedCard.addView(ivRow);
         spacer(schedCard, 8);
-        schedCard.addView(actionChip("⚙ Custom frequency (" + cfg.formattedInterval() + ")", theme.accent, this::showCustomIntervalDialog));
+        LinearLayout customBtn = glassIconBtn(R.drawable.ic_nav_settings, "Custom (" + cfg.formattedInterval() + ")", theme.accent);
+        customBtn.setOnClickListener(v -> showCustomIntervalDialog());
+        schedCard.addView(customBtn);
         spacer(schedCard, 10);
         schedCard.addView(toggleRow("Align to clock hour", "e.g. 9:00, 10:00, 11:00", cfg.alignToHour, val -> {
-            cfg.alignToHour = val; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab();
+            cfg.alignToHour = val; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
         }));
         spacer(schedCard, 10);
         LinearLayout timeRow = row();
         timeRow.addView(timePickerTile("START TIME", cfg.formattedStart(), () ->
-                new TimePickerDialog(this, (view, h, m) -> {
-                    cfg.startHour = h; cfg.startMinute = m; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab();
+                new TimePickerDialog(this, (view, hr, m) -> {
+                    cfg.startHour = hr; cfg.startMinute = m; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
                 }, cfg.startHour, cfg.startMinute, false).show()), weightLp(1f, 0, 5));
         timeRow.addView(timePickerTile("QUIET HOURS START", cfg.formattedEnd(), () ->
-                new TimePickerDialog(this, (view, h, m) -> {
-                    cfg.endHour = h; cfg.endMinute = m; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab();
+                new TimePickerDialog(this, (view, hr, m) -> {
+                    cfg.endHour = hr; cfg.endMinute = m; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
                 }, cfg.endHour, cfg.endMinute, false).show()), weightLp(1f, 5, 0));
         schedCard.addView(timeRow);
         spacer(schedCard, 10);
@@ -896,44 +1139,42 @@ public class MainActivity extends Activity {
             boolean active = (cfg.activeDaysMask & (1 << b)) != 0;
             TextView dBtn = text(dayLetters[b], 12.5f, active ? theme.onAccent : theme.textSecondary, true);
             dBtn.setGravity(Gravity.CENTER);
-            dBtn.setBackground(active ? GlassViews.accentPill(this, theme, 18)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 18, theme.isLight ? 14 : 20, 42));
-            dBtn.setPadding(0, dp(9), 0, dp(9));
+            dBtn.setBackground(active ? GlassViews.accentPill(this, theme, 18) : GlassViews.inputSurface(this, theme, 18));
+            dBtn.setPadding(0, dp(10), 0, dp(10));
             dBtn.setOnClickListener(v -> {
-                cfg.toggleDayBit(bit); cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab();
+                cfg.toggleDayBit(bit); cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
             });
+            GlassViews.attachPressScale(dBtn);
             dayRow.addView(dBtn, weightLp(1f, b == 0 ? 0 : 3, b == 6 ? 0 : 3));
         }
         schedCard.addView(dayRow);
         contentContainer.addView(schedCard);
+        if (animate) GlassViews.animateEntrance(schedCard, animIdx++);
         spacer(contentContainer, 14);
 
-        // 3. SOUND, CHIME & SILENT MODE
+        // 4. SOUND, CHIME & SILENT MODE
         LinearLayout alertCard = glassCard(24, true);
         alertCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        alertCard.addView(text("Sound, Chime & Silent Mode", 15.5f, theme.textPrimary, true));
+        alertCard.addView(text("Sound, Chime & Silent Mode", 16f, theme.textPrimary, true));
         spacer(alertCard, 10);
         alertCard.addView(toggleRow("Spoken Voice (TTS)", "Reads your message aloud", cfg.ttsEnabled, val -> {
-            cfg.ttsEnabled = val; cfg.save(this); renderActiveTab();
+            cfg.ttsEnabled = val; cfg.save(this); renderActiveTab(false);
         }));
         spacer(alertCard, 8);
         alertCard.addView(toggleRow("Gentle Chime", "Plays tone before speaking", cfg.chimeEnabled, val -> {
-            cfg.chimeEnabled = val; cfg.save(this); renderActiveTab();
+            cfg.chimeEnabled = val; cfg.save(this); renderActiveTab(false);
         }));
         spacer(alertCard, 8);
         LinearLayout ch1 = row(), ch2 = row();
         for (int i = 0; i < AppConfig.CHIME_IDS.length; i++) {
             final String sid = AppConfig.CHIME_IDS[i];
             boolean sel = sid.equals(cfg.chimeSound);
-            TextView cb = text((sel ? "♪ " : "") + AppConfig.CHIME_LABELS[i], 12f,
-                    sel ? theme.textPrimary : theme.textSecondary, sel);
-            cb.setGravity(Gravity.CENTER);
-            cb.setBackground(sel ? GlassViews.tintedPill(this, theme.accent, 16, 62, 165)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 14 : 20, 40));
-            cb.setPadding(dp(10), dp(10), dp(10), dp(10));
+            LinearLayout cb = sel ? glassIconBtn(R.drawable.ic_music, AppConfig.CHIME_LABELS[i], theme.accent)
+                    : glassIconBtn(R.drawable.ic_music, AppConfig.CHIME_LABELS[i], theme.textSecondary);
+            if (!sel) cb.setBackground(GlassViews.inputSurface(this, theme, 16));
             cb.setOnClickListener(v -> {
                 cfg.chimeSound = sid; cfg.chimeEnabled = true; cfg.save(this);
-                TtsHelper.previewChime(this, sid); renderActiveTab();
+                TtsHelper.previewChime(this, sid); renderActiveTab(false);
             });
             if (i < 2) ch1.addView(cb, weightLp(1f, i == 0 ? 0 : 4, i == 0 ? 4 : 0));
             else ch2.addView(cb, weightLp(1f, i == 2 ? 0 : 4, i == 2 ? 4 : 0));
@@ -943,7 +1184,7 @@ public class MainActivity extends Activity {
         alertCard.addView(ch2);
         spacer(alertCard, 8);
         alertCard.addView(toggleRow("Vibration", "Gentle double-pulse feedback", cfg.vibrateEnabled, val -> {
-            cfg.vibrateEnabled = val; cfg.save(this); if (val) TtsHelper.vibrate(this); renderActiveTab();
+            cfg.vibrateEnabled = val; cfg.save(this); if (val) TtsHelper.vibrate(this); renderActiveTab(false);
         }));
         spacer(alertCard, 10);
         String[] policies = new String[] {AppConfig.POLICY_ADAPTIVE, AppConfig.POLICY_RESPECT_DND, AppConfig.POLICY_ALWAYS};
@@ -951,122 +1192,112 @@ public class MainActivity extends Activity {
             boolean sel = pol.equals(cfg.silentPolicy);
             LinearLayout pRow = row();
             pRow.setGravity(Gravity.CENTER_VERTICAL);
-            pRow.setBackground(sel ? GlassViews.tintedPill(this, theme.accent, 16, 42, 130)
-                    : GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 10 : 16, 32));
-            pRow.setPadding(dp(12), dp(9), dp(12), dp(9));
-            pRow.addView(text(sel ? "◉" : "○", 15f, sel ? theme.accent : theme.textMuted, true), marginRight(0, 10));
+            pRow.setBackground(sel ? GlassViews.tintedPill(this, theme.accent, 16, 46, 140)
+                    : GlassViews.inputSurface(this, theme, 16));
+            pRow.setPadding(dp(12), dp(10), dp(12), dp(10));
+            pRow.addView(GlassViews.icon(this, sel ? R.drawable.ic_check_circle : R.drawable.ic_circle_empty,
+                    sel ? theme.accent : theme.textMuted, 20), marginRight(0, 10));
             LinearLayout pc = col();
             pc.addView(text(AppConfig.policyLabel(pol), 13f, theme.textPrimary, true));
-            pc.addView(text(AppConfig.policyDesc(pol), 11f, theme.textSecondary, false));
+            pc.addView(text(AppConfig.policyDesc(pol), 11.5f, theme.textSecondary, false));
             pRow.addView(pc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            pRow.setOnClickListener(v -> { cfg.silentPolicy = pol; cfg.save(this); renderActiveTab(); });
+            pRow.setOnClickListener(v -> { cfg.silentPolicy = pol; cfg.save(this); renderActiveTab(false); });
+            GlassViews.attachPressScale(pRow);
             alertCard.addView(pRow);
             spacer(alertCard, 6);
         }
         contentContainer.addView(alertCard);
+        if (animate) GlassViews.animateEntrance(alertCard, animIdx++);
         spacer(contentContainer, 14);
 
-        // 4. STORAGE LOCATION (Custom Save Path for Notes & Recordings)
+        // 5. STORAGE LOCATION
         LinearLayout locCard = glassCard(24, true);
         locCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        locCard.addView(text("Storage Location", 15.5f, theme.textPrimary, true));
+        locCard.addView(text("Storage Location", 16f, theme.textPrimary, true));
         spacer(locCard, 3);
-        locCard.addView(text("Mirror notes (notes_v1.json, HourFlow_Notes.md) and voice recordings (audio/*.m4a) to any folder on your phone.", 11.5f, theme.textSecondary, false));
+        locCard.addView(text("Mirror notes (JSON + Markdown) and .m4a recordings to any folder.", 12f, theme.textSecondary, false));
         spacer(locCard, 9);
 
         LinearLayout pathBox = col();
-        pathBox.setBackground(GlassViews.tintedPill(this, theme.accent, 14, theme.isLight ? 22 : 28, 72));
+        pathBox.setBackground(GlassViews.inputSurface(this, theme, 14));
         pathBox.setPadding(dp(12), dp(10), dp(12), dp(10));
         pathBox.addView(text(cfg.hasCustomStorage() ? "ACTIVE SAVE FOLDER" : "DEFAULT LOCATION", 9.5f, theme.textMuted, true));
         spacer(pathBox, 2);
         pathBox.addView(text(cfg.storageSummaryLabel(), 12.5f, theme.textPrimary, true));
         if (cfg.hasCustomStorage() && cfg.storageLastSyncMs > 0L) {
             String syncedAt = new SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(new Date(cfg.storageLastSyncMs));
-            pathBox.addView(text("Last synced: " + syncedAt, 10.5f, theme.success, false));
+            pathBox.addView(text("Last synced: " + syncedAt, 11f, theme.success, false));
         }
         locCard.addView(pathBox);
         spacer(locCard, 9);
 
         LinearLayout pickRow = row();
-        pickRow.addView(actionChip("Choose Folder", theme.accent, this::launchFolderPicker), weightLp(1.1f, 0, 4));
-        pickRow.addView(actionChip("Enter Path", theme.accentSecondary, this::showManualPathDialog), weightLp(1f, 4, 0));
+        LinearLayout cfBtn = glassIconBtn(R.drawable.ic_folder, "Choose Folder", theme.accent);
+        cfBtn.setOnClickListener(v -> launchFolderPicker());
+        pickRow.addView(cfBtn, weightLp(1.1f, 0, 4));
+        LinearLayout epBtn = glassIconBtn(R.drawable.ic_nav_notes, "Enter Path", theme.accentSecondary);
+        epBtn.setOnClickListener(v -> showManualPathDialog());
+        pickRow.addView(epBtn, weightLp(1f, 4, 0));
         locCard.addView(pickRow);
 
         if (cfg.hasCustomStorage()) {
             spacer(locCard, 7);
             LinearLayout syncRow = row();
-            syncRow.addView(actionChip("↻ Sync Now", theme.success, () -> {
+            LinearLayout sBtn = glassIconBtn(R.drawable.ic_sync, "Sync Now", theme.success);
+            sBtn.setOnClickListener(v -> {
                 toast("Syncing notes & recordings…");
                 StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
                     cfg = AppConfig.load(MainActivity.this);
                     toast(msg);
-                    if (activeTab == 2) renderActiveTab();
+                    if (activeTab == 2) renderActiveTab(false);
                 }));
-            }), weightLp(1f, 0, 4));
-            syncRow.addView(actionChip("Reset Default", theme.textMuted, () -> {
-                cfg.storageTreeUri = "";
-                cfg.storageCustomPath = "";
-                cfg.storageDisplayPath = "";
-                cfg.storageLastSyncMs = 0L;
-                cfg.save(this);
-                renderActiveTab();
-                toast("Switched back to app-private storage");
-            }), weightLp(1f, 4, 0));
+            });
+            syncRow.addView(sBtn, weightLp(1f, 0, 4));
+            TextView rBtn = text("Reset Default", 12.5f, theme.textSecondary, true);
+            rBtn.setGravity(Gravity.CENTER);
+            rBtn.setBackground(GlassViews.inputSurface(this, theme, 16));
+            rBtn.setPadding(dp(10), dp(11), dp(10), dp(11));
+            rBtn.setOnClickListener(v -> {
+                cfg.storageTreeUri = ""; cfg.storageCustomPath = ""; cfg.storageDisplayPath = ""; cfg.storageLastSyncMs = 0L;
+                cfg.save(this); renderActiveTab(false); toast("Reset to app-private storage");
+            });
+            GlassViews.attachPressScale(rBtn);
+            syncRow.addView(rBtn, weightLp(1f, 4, 0));
             locCard.addView(syncRow);
         }
         contentContainer.addView(locCard);
+        if (animate) GlassViews.animateEntrance(locCard, animIdx++);
         spacer(contentContainer, 14);
 
-        // 5. NOTES EXPORT & TRASH
+        // 6. EXPORT & TRASH
         LinearLayout dataCard = glassCard(24, true);
         dataCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        dataCard.addView(text("Notes Export & Trash", 15.5f, theme.textPrimary, true));
+        dataCard.addView(text("Notes Export & Trash", 16f, theme.textPrimary, true));
         spacer(dataCard, 10);
         LinearLayout exRow = row();
-        exRow.addView(actionChip("Export Markdown", theme.accent, () -> shareNotesExport("md")), weightLp(1f, 0, 4));
-        exRow.addView(actionChip("Export CSV", theme.accentSecondary, () -> shareNotesExport("csv")), weightLp(1f, 4, 0));
+        LinearLayout mdBtn = glassIconBtn(R.drawable.ic_share, "Markdown", theme.accent);
+        mdBtn.setOnClickListener(v -> shareNotesExport("md"));
+        exRow.addView(mdBtn, weightLp(1f, 0, 4));
+        LinearLayout csvBtn = glassIconBtn(R.drawable.ic_share, "CSV", theme.accentSecondary);
+        csvBtn.setOnClickListener(v -> shareNotesExport("csv"));
+        exRow.addView(csvBtn, weightLp(1f, 4, 0));
         dataCard.addView(exRow);
         spacer(dataCard, 8);
-        int trashCnt = NoteStore.trashCount(this);
-        dataCard.addView(actionChip("🗑 Trash (" + trashCnt + " items)", theme.danger, this::showTrashDialog));
+        LinearLayout trashBtn = glassIconBtn(R.drawable.ic_trash, "Trash (" + NoteStore.trashCount(this) + " items)", theme.danger);
+        trashBtn.setOnClickListener(v -> showTrashDialog());
+        dataCard.addView(trashBtn);
         contentContainer.addView(dataCard);
-        spacer(contentContainer, 14);
-
-        // 6. GLASSMORPHISM THEMES
-        LinearLayout themeCard = glassCard(24, true);
-        themeCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        themeCard.addView(text("Glassmorphism Themes", 15.5f, theme.textPrimary, true));
-        spacer(themeCard, 10);
-        for (int i = 0; i < ThemePalette.ALL.length; i += 2) {
-            LinearLayout gridRow = row();
-            for (int j = 0; j < 2 && (i + j) < ThemePalette.ALL.length; j++) {
-                final ThemePalette p = ThemePalette.ALL[i + j];
-                boolean selected = p.id.equals(theme.id);
-                LinearLayout cell = col();
-                cell.addView(new GlassViews.ThemeCardPreviewView(this, p, selected),
-                        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68)));
-                spacer(cell, 5);
-                cell.addView(text((selected ? "✓ " : "") + p.name, 12.5f, selected ? theme.accent : theme.textPrimary, true));
-                cell.addView(text(p.tagline, 10.5f, theme.textMuted, false));
-                cell.setOnClickListener(v -> {
-                    cfg.themeId = p.id; cfg.save(this); theme = p;
-                    applySystemBarAppearance(); auroraBg.setTheme(theme);
-                    renderNavBar(); renderActiveTab(); toast("Theme: " + p.name);
-                });
-                gridRow.addView(cell, weightLp(1f, j == 0 ? 0 : 6, j == 0 ? 6 : 0));
-            }
-            themeCard.addView(gridRow);
-            spacer(themeCard, 10);
-        }
-        contentContainer.addView(themeCard);
+        if (animate) GlassViews.animateEntrance(dataCard, animIdx++);
         spacer(contentContainer, 14);
 
         // 7. WIDGET & PERMISSIONS
         LinearLayout sysCard = glassCard(24, true);
         sysCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        sysCard.addView(text("Widget & Permissions", 15.5f, theme.textPrimary, true));
+        sysCard.addView(text("Widget & Permissions", 16f, theme.textPrimary, true));
         spacer(sysCard, 10);
-        sysCard.addView(actionChip("Pin Home Widget", theme.accent, this::pinHomeWidget));
+        LinearLayout pinW = solidIconBtn(R.drawable.ic_plus, "Pin Home Widget");
+        pinW.setOnClickListener(v -> pinHomeWidget());
+        sysCard.addView(pinW);
         spacer(sysCard, 10);
         sysCard.addView(permRow("Notifications", areNotificationsEnabled(), this::openAppNotifSettings));
         spacer(sysCard, 6);
@@ -1076,9 +1307,10 @@ public class MainActivity extends Activity {
         sysCard.addView(permRow("Microphone (Voice Notes)", micOk, () ->
                 requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM)));
         contentContainer.addView(sysCard);
-        spacer(contentContainer, 12);
+        if (animate) GlassViews.animateEntrance(sysCard, animIdx);
+        spacer(contentContainer, 14);
 
-        TextView foot = text("HourFlow v3.1.0 • Time Reminders, Voice Notes & Tasks", 11f, theme.textMuted, false);
+        TextView foot = text("HourFlow v4.0.0 • Liquid Glass Edition", 11.5f, theme.textMuted, false);
         foot.setGravity(Gravity.CENTER);
         contentContainer.addView(foot);
     }
@@ -1100,22 +1332,15 @@ public class MainActivity extends Activity {
 
     private void showManualPathDialog() {
         final EditText input = new EditText(this);
-        String hintPath = !cfg.storageCustomPath.isEmpty()
-                ? cfg.storageCustomPath
-                : "/storage/emulated/0/Documents/HourFlow";
-        input.setText(hintPath);
-        input.setHint("/storage/emulated/0/Documents/HourFlow");
+        input.setText(!cfg.storageCustomPath.isEmpty() ? cfg.storageCustomPath : "/storage/emulated/0/Documents/HourFlow");
         input.setPadding(dp(18), dp(14), dp(18), dp(14));
         new AlertDialog.Builder(this)
                 .setTitle("Custom Save Path")
-                .setMessage("Enter a folder path. On Android 10+, Scoped Storage usually requires selecting the folder once via 'Choose Folder'.")
+                .setMessage("Enter a folder path. On Android 10+, Scoped Storage usually requires selecting the folder via 'Choose Folder'.")
                 .setView(input)
                 .setPositiveButton("Use Path", (d, w) -> {
                     String raw = input.getText().toString().trim();
-                    if (raw.isEmpty()) {
-                        toast("Enter a valid path");
-                        return;
-                    }
+                    if (raw.isEmpty()) { toast("Enter a valid path"); return; }
                     if (StorageMirror.testWritableDirectory(raw)) {
                         cfg.storageTreeUri = "";
                         cfg.storageCustomPath = raw;
@@ -1125,21 +1350,19 @@ public class MainActivity extends Activity {
                         StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
                             cfg = AppConfig.load(MainActivity.this);
                             toast(msg);
-                            if (activeTab == 2) renderActiveTab();
+                            if (activeTab == 2) renderActiveTab(false);
                         }));
-                        renderActiveTab();
+                        renderActiveTab(false);
                     } else {
                         new AlertDialog.Builder(this)
                                 .setTitle("Folder Access Required")
-                                .setMessage("Android restricts direct writes to:\n" + raw + "\n\nTap 'Choose Folder' to grant persistent access through Android's folder picker.")
+                                .setMessage("Android restricts direct writes to:\n" + raw + "\n\nTap 'Choose Folder' to grant persistent access.")
                                 .setPositiveButton("Choose Folder", (dd, ww) -> launchFolderPicker())
-                                .setNegativeButton("Cancel", null)
-                                .show();
+                                .setNegativeButton("Cancel", null).show();
                     }
                 })
                 .setNeutralButton("Choose Folder", (d, w) -> launchFolderPicker())
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null).show();
     }
 
     @Override
@@ -1150,12 +1373,9 @@ public class MainActivity extends Activity {
             try {
                 int takeFlags = data.getFlags()
                         & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                if (takeFlags == 0) {
-                    takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-                }
+                if (takeFlags == 0) takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
                 getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
             } catch (Throwable ignored) {}
-
             cfg.storageTreeUri = treeUri.toString();
             cfg.storageCustomPath = "";
             cfg.storageDisplayPath = StorageMirror.readablePathFromTreeUri(treeUri);
@@ -1164,20 +1384,16 @@ public class MainActivity extends Activity {
             StorageMirror.syncAllAsync(this, (ok, msg) -> handler.post(() -> {
                 cfg = AppConfig.load(MainActivity.this);
                 toast(msg);
-                if (activeTab == 2) renderActiveTab();
+                if (activeTab == 2) renderActiveTab(false);
             }));
-            if (activeTab == 2) renderActiveTab();
+            if (activeTab == 2) renderActiveTab(false);
         }
     }
 
     private void showTrashDialog() {
-        List<NoteItem> all = NoteStore.loadAll(this);
-        java.util.ArrayList<NoteItem> trashed = new java.util.ArrayList<>();
-        for (NoteItem n : all) if (n.isDeleted) trashed.add(n);
-        if (trashed.isEmpty()) {
-            toast("Trash is empty");
-            return;
-        }
+        ArrayList<NoteItem> trashed = new ArrayList<>();
+        for (NoteItem n : NoteStore.loadAll(this)) if (n.isDeleted) trashed.add(n);
+        if (trashed.isEmpty()) { toast("Trash is empty"); return; }
         String[] labels = new String[trashed.size()];
         for (int i = 0; i < trashed.size(); i++) labels[i] = trashed.get(i).displayTitle();
         new AlertDialog.Builder(this)
@@ -1187,16 +1403,15 @@ public class MainActivity extends Activity {
                     NoteStore.restore(this, picked.id);
                     AlarmScheduler.scheduleTaskAlarm(this, picked);
                     HourFlowWidgetProvider.updateAll(this);
-                    renderActiveTab();
+                    renderActiveTab(false);
                     toast("Restored: " + picked.displayTitle());
                 })
                 .setPositiveButton("Empty Trash", (d, w) -> {
                     NoteStore.emptyTrash(this);
-                    renderActiveTab();
+                    renderActiveTab(false);
                     toast("Trash emptied");
                 })
-                .setNegativeButton("Close", null)
-                .show();
+                .setNegativeButton("Close", null).show();
     }
 
     private void shareNotesExport(String ext) {
@@ -1225,16 +1440,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Set", (d, w) -> {
                     try {
                         int val = Math.max(5, Math.min(720, Integer.parseInt(input.getText().toString().trim())));
-                        cfg.intervalMinutes = val;
-                        cfg.save(this);
-                        AlarmScheduler.scheduleNext(this);
-                        renderActiveTab();
-                    } catch (NumberFormatException ignored) {
-                        toast("Enter a valid number");
-                    }
+                        cfg.intervalMinutes = val; cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
+                    } catch (NumberFormatException ignored) { toast("Enter a valid number"); }
                 })
-                .setNegativeButton("Cancel", null)
-                .show();
+                .setNegativeButton("Cancel", null).show();
     }
 
     private void showPauseSheet() {
@@ -1257,9 +1466,7 @@ public class MainActivity extends Activity {
                         else if (which == 2) { cfg.remindersEnabled = true; cfg.pausedUntilMs = endOfTodayMs(); }
                         else { cfg.remindersEnabled = false; cfg.pausedUntilMs = 0L; }
                     }
-                    cfg.save(this);
-                    AlarmScheduler.scheduleNext(this);
-                    renderActiveTab();
+                    cfg.save(this); AlarmScheduler.scheduleNext(this); renderActiveTab(false);
                 }).show();
     }
 
@@ -1299,9 +1506,7 @@ public class MainActivity extends Activity {
                 Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
                 i.setData(Uri.parse("package:" + getPackageName()));
                 startActivity(i);
-            } catch (Throwable e) {
-                toast("Exact alarms enabled by system");
-            }
+            } catch (Throwable e) { toast("Exact alarms enabled by system"); }
         }
     }
 
@@ -1309,75 +1514,105 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_AUDIO_PERM && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            if (pendingMicCallback != null) {
-                Runnable r = pendingMicCallback;
-                pendingMicCallback = null;
-                r.run();
-            }
+            if (pendingMicCallback != null) { Runnable r = pendingMicCallback; pendingMicCallback = null; r.run(); }
         } else if (requestCode == REQ_AUDIO_PERM) {
             pendingMicCallback = null;
-            toast("Microphone denied — you can still type text notes & checklists");
+            toast("Microphone denied — text notes & checklists still work");
         }
-        if (activeTab == 2) renderActiveTab();
+        if (activeTab == 2) renderActiveTab(false);
+    }
+
+    // ==================== DESIGN SYSTEM HELPERS ====================
+
+    private LinearLayout solidIconBtn(int iconRes, String label) {
+        LinearLayout ll = row();
+        ll.setGravity(Gravity.CENTER);
+        ll.setBackground(GlassViews.accentPill(this, theme, 20));
+        ll.setPadding(dp(12), dp(12), dp(12), dp(12));
+        ll.addView(GlassViews.icon(this, iconRes, theme.onAccent, 16), marginRight(0, 6));
+        TextView tv = text(label, 13f, theme.onAccent, true);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        ll.addView(tv);
+        GlassViews.attachPressScale(ll);
+        return ll;
+    }
+
+    private LinearLayout glassIconBtn(int iconRes, String label, int accentColor) {
+        LinearLayout ll = row();
+        ll.setGravity(Gravity.CENTER);
+        ll.setBackground(GlassViews.tintedPill(this, accentColor, 18, theme.isLight ? 36 : 44, 128));
+        ll.setPadding(dp(11), dp(11), dp(11), dp(11));
+        ll.addView(GlassViews.icon(this, iconRes, accentColor, 16), marginRight(0, 6));
+        TextView tv = text(label, 12.5f, theme.textPrimary, true);
+        tv.setMaxLines(1);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        ll.addView(tv);
+        GlassViews.attachPressScale(ll);
+        return ll;
     }
 
     private LinearLayout miniStatCard(String label, String value, String sub, int accentColor) {
         LinearLayout c = glassCard(20, false);
-        c.setPadding(dp(12), dp(11), dp(12), dp(11));
-        c.addView(text(label, 9.5f, theme.textMuted, true));
-        spacer(c, 2);
-        c.addView(text(value, 17f, accentColor, true));
-        c.addView(text(sub, 10.5f, theme.textSecondary, false));
+        c.setPadding(dp(11), dp(12), dp(11), dp(12));
+        TextView l = text(label, 9.5f, theme.textMuted, true);
+        l.setLetterSpacing(0.06f);
+        l.setMaxLines(1);
+        c.addView(l);
+        spacer(c, 3);
+        TextView v = text(value, 17f, accentColor, true);
+        v.setMaxLines(1);
+        v.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(v);
+        TextView s = text(sub, 10.5f, theme.textSecondary, false);
+        s.setMaxLines(1);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        c.addView(s);
         return c;
     }
 
     private LinearLayout timePickerTile(String label, String value, Runnable onClick) {
         LinearLayout box = col();
-        box.setBackground(GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 14 : 20, 40));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.setBackground(GlassViews.inputSurface(this, theme, 16));
+        box.setPadding(dp(12), dp(11), dp(12), dp(11));
         box.addView(text(label, 9.5f, theme.textMuted, true));
         spacer(box, 2);
         box.addView(text(value, 14f, theme.textPrimary, true));
         box.setOnClickListener(v -> onClick.run());
+        GlassViews.attachPressScale(box);
         return box;
     }
 
     private View toggleRow(String title, String subtitle, final boolean checked, final BoolCallback onChange) {
         LinearLayout r = row();
         r.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout col = col();
-        col.addView(text(title, 13.5f, theme.textPrimary, true));
-        col.addView(text(subtitle, 11f, theme.textSecondary, false));
-        r.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout c = col();
+        c.addView(text(title, 13.5f, theme.textPrimary, true));
+        c.addView(text(subtitle, 11.5f, theme.textSecondary, false));
+        r.addView(c, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView pill = text(checked ? "ON" : "OFF", 11f, checked ? theme.onAccent : theme.textSecondary, true);
         pill.setGravity(Gravity.CENTER);
-        pill.setBackground(checked ? GlassViews.accentPill(this, theme, 16)
-                : GlassViews.tintedPill(this, theme.textPrimary, 16, theme.isLight ? 14 : 22, 46));
+        pill.setBackground(checked ? GlassViews.accentPill(this, theme, 16) : GlassViews.inputSurface(this, theme, 16));
         pill.setPadding(dp(14), dp(6), dp(14), dp(6));
         r.addView(pill);
         r.setOnClickListener(v -> onChange.onChanged(!checked));
+        GlassViews.attachPressScale(r);
         return r;
     }
 
     private View permRow(String label, boolean granted, Runnable onFix) {
         LinearLayout r = row();
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setBackground(GlassViews.tintedPill(this, theme.textPrimary, 14, theme.isLight ? 10 : 16, 30));
-        r.setPadding(dp(12), dp(10), dp(12), dp(10));
+        r.setBackground(GlassViews.inputSurface(this, theme, 14));
+        r.setPadding(dp(12), dp(11), dp(12), dp(11));
         r.addView(text(label, 13f, theme.textPrimary, false),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        r.addView(text(granted ? "● Ready" : "Fix ›", 12f, granted ? theme.success : theme.warning, true));
-        if (!granted) r.setOnClickListener(v -> onFix.run());
+        r.addView(text(granted ? "Ready" : "Enable", 12f, granted ? theme.success : theme.warning, true));
+        if (!granted) {
+            r.addView(GlassViews.icon(this, R.drawable.ic_chevron_right, theme.warning, 16));
+            r.setOnClickListener(v -> onFix.run());
+        }
         return r;
-    }
-
-    private TextView actionChip(String label, int color, Runnable onClick) {
-        TextView tv = text(label, 12.5f, theme.textPrimary, true);
-        tv.setGravity(Gravity.CENTER);
-        tv.setBackground(GlassViews.tintedPill(this, color, 18, 50, 145));
-        tv.setPadding(dp(10), dp(11), dp(10), dp(11));
-        tv.setOnClickListener(v -> onClick.run());
-        return tv;
     }
 
     private LinearLayout glassCard(float radiusDp, boolean strong) {
