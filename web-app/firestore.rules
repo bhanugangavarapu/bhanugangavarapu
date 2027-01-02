@@ -1,0 +1,288 @@
+rules_version = '2';
+
+// Assumed Data Model (Firestore database: hourflow-db):
+//   Collection /configs/{userId} (ID: Firebase Auth UID)
+//     - ownerId: string (required, immutable, == userId == request.auth.uid, size <= 128)
+//     - intervalMinutes: number (optional, 5..1440)
+//     - alignToHour: bool (optional)
+//     - startHour: number (optional, 0..23)
+//     - startMinute: number (optional, 0..59)
+//     - endHour: number (optional, 0..23)
+//     - endMinute: number (optional, 0..59)
+//     - activeDaysMask: number (optional, 1..127)
+//     - remindersEnabled: bool (optional)
+//     - pausedUntilMs: number (optional, >= 0)
+//     - chimeEnabled: bool (optional)
+//     - chimeSound: string (optional, size <= 32)
+//     - ttsEnabled: bool (optional)
+//     - voiceMode: string (optional, 'tts' | 'phrase_plus_time' | 'clock_pack')
+//     - ttsTemplate: string (optional, size <= 500)
+//     - ttsRate: number (optional, 0.5..2.0)
+//     - ttsPitch: number (optional, 0.5..2.0)
+//     - vibrateEnabled: bool (optional)
+//     - silentPolicy: string (optional, size <= 32)
+//     - snoozeMinutes: number (optional, 1..120)
+//     - themeId: string (optional, size <= 40)
+//     - announceTarget: string (optional, 'phone' | 'laptop' | 'both')
+//     - diaryDefaultFullDay: bool (optional)
+//     - diaryLockEnabled: bool (optional)
+//     - diaryPinHash: string (optional, size <= 128)
+//     - diaryPinSalt: string (optional, size <= 64)
+//     - dictationLangDefault: string (optional, size <= 16)
+//     - voiceToEnProvider: string (optional, size <= 24)
+//     - updatedAtMs: number (required, >= 0)
+//
+//   Collection /diaryBlocks/{blockId} (ID: client-generated string)
+//     - ownerId: string (required, immutable, == request.auth.uid, size <= 128)
+//     - dateKey: string (required, YYYY-MM-DD, size == 10)
+//     - startSlot: number (required, 0..95)
+//     - spanSlots: number (required, 1..96)
+//     - englishText: string (optional, size <= 10000)
+//     - originalTeluguText: string (optional, size <= 10000)
+//     - sourceLang: string (optional, size <= 16)
+//     - category: string (optional, size <= 32)
+//     - mood: string (optional, size <= 24)
+//     - linkedNoteId: string (optional, size <= 128)
+//     - linkedTaskId: string (optional, size <= 128)
+//     - updatedAtMs: number (required, >= 0)
+//
+//   Collection /notes/{noteId} (ID: client-generated string)
+//     - ownerId: string (required, immutable, == request.auth.uid, size <= 128)
+//     - title: string (optional, size <= 300)
+//     - body: string (optional, size <= 20000)
+//     - transcript: string (optional, size <= 20000)
+//     - originalTeluguText: string (optional, size <= 20000)
+//     - transcriptLang: string (optional, size <= 16)
+//     - hasAudio: bool (optional)
+//     - audioDurationMs: number (optional, >= 0)
+//     - isTask: bool (optional)
+//     - status: string (optional, 'todo' | 'in_progress' | 'done')
+//     - priority: string (optional, 'low' | 'medium' | 'high')
+//     - dueAtMs: number (optional, >= 0)
+//     - reminderAtMs: number (optional, >= 0)
+//     - category: string (optional, size <= 32)
+//     - project: string (optional, size <= 120)
+//     - delegateTo: string (optional, size <= 120)
+//     - isPinned: bool (optional)
+//     - isArchived: bool (optional)
+//     - isDeleted: bool (optional)
+//     - checklistJson: string (optional, size <= 20000)
+//     - createdAtMs: number (optional, immutable, >= 0)
+//     - updatedAtMs: number (required, >= 0)
+//
+//   Collection /voiceClips/{clipId} (ID: {uid}_{slot})
+//     - ownerId: string (required, immutable, == request.auth.uid, size <= 128)
+//     - slot: string (required, immutable, 'phrase_default' or 'hour_00'..'hour_23', size <= 32)
+//     - mimeType: string (required, matches '^audio/.*', size <= 64)
+//     - durationSec: number (optional, 0..60)
+//     - sizeBytes: number (optional, 0..524288)
+//     - audioBase64: string (required, size <= 700000)
+//     - updatedAtMs: number (required, >= 0)
+//
+// Access Matrix (single-owner private personal data — no shared or public docs):
+//   /configs/{userId}       -> get, delete: owner(userId); list: denied; create: owner(userId) with ownerId == userId && isValidConfig; update: owner(userId) with immutable ownerId && isValidConfig
+//   /diaryBlocks/{blockId}  -> get, list, delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated with request.resource.data.ownerId == request.auth.uid && isValidDiaryBlock; update: owner with immutable ownerId && isValidDiaryBlock
+//   /notes/{noteId}         -> get, list, delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated with request.resource.data.ownerId == request.auth.uid && isValidNote; update: owner with immutable ownerId, createdAtMs && isValidNote
+//   /voiceClips/{clipId}    -> get, list, delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated with request.resource.data.ownerId == request.auth.uid && clipId == uid + '_' + slot && isValidVoiceClip; update: owner with immutable ownerId, slot && isValidVoiceClip
+//   All other paths         -> denied
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isOptNumRange(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptNonNegNum(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0);
+    }
+
+    function isValidConfig(data) {
+      return hasRequiredFields(['ownerId', 'updatedAtMs'])
+        && hasOnlyAllowedFields([
+          'ownerId', 'intervalMinutes', 'alignToHour', 'startHour', 'startMinute',
+          'endHour', 'endMinute', 'activeDaysMask', 'remindersEnabled', 'pausedUntilMs',
+          'chimeEnabled', 'chimeSound', 'ttsEnabled', 'voiceMode', 'ttsTemplate',
+          'ttsRate', 'ttsPitch', 'vibrateEnabled', 'silentPolicy', 'snoozeMinutes',
+          'themeId', 'announceTarget', 'diaryDefaultFullDay', 'diaryLockEnabled',
+          'diaryPinHash', 'diaryPinSalt', 'dictationLangDefault', 'voiceToEnProvider',
+          'updatedAtMs'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && isOptNumRange(data, 'intervalMinutes', 5, 1440)
+        && isOptBool(data, 'alignToHour')
+        && isOptNumRange(data, 'startHour', 0, 23)
+        && isOptNumRange(data, 'startMinute', 0, 59)
+        && isOptNumRange(data, 'endHour', 0, 23)
+        && isOptNumRange(data, 'endMinute', 0, 59)
+        && isOptNumRange(data, 'activeDaysMask', 1, 127)
+        && isOptBool(data, 'remindersEnabled')
+        && isOptNonNegNum(data, 'pausedUntilMs')
+        && isOptBool(data, 'chimeEnabled')
+        && isOptStr(data, 'chimeSound', 32)
+        && isOptBool(data, 'ttsEnabled')
+        && (!( 'voiceMode' in data) || (data.voiceMode in ['tts', 'phrase_plus_time', 'clock_pack']))
+        && isOptStr(data, 'ttsTemplate', 500)
+        && isOptNumRange(data, 'ttsRate', 0.5, 2.0)
+        && isOptNumRange(data, 'ttsPitch', 0.5, 2.0)
+        && isOptBool(data, 'vibrateEnabled')
+        && isOptStr(data, 'silentPolicy', 32)
+        && isOptNumRange(data, 'snoozeMinutes', 1, 120)
+        && isOptStr(data, 'themeId', 40)
+        && (!('announceTarget' in data) || (data.announceTarget in ['phone', 'laptop', 'both']))
+        && isOptBool(data, 'diaryDefaultFullDay')
+        && isOptBool(data, 'diaryLockEnabled')
+        && isOptStr(data, 'diaryPinHash', 128)
+        && isOptStr(data, 'diaryPinSalt', 64)
+        && isOptStr(data, 'dictationLangDefault', 16)
+        && isOptStr(data, 'voiceToEnProvider', 24);
+    }
+
+    function isValidDiaryBlock(data) {
+      return hasRequiredFields(['ownerId', 'dateKey', 'startSlot', 'spanSlots', 'updatedAtMs'])
+        && hasOnlyAllowedFields([
+          'ownerId', 'dateKey', 'startSlot', 'spanSlots', 'englishText',
+          'originalTeluguText', 'sourceLang', 'category', 'mood',
+          'linkedNoteId', 'linkedTaskId', 'updatedAtMs'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && data.startSlot is number && data.startSlot >= 0 && data.startSlot <= 95
+        && data.spanSlots is number && data.spanSlots >= 1 && data.spanSlots <= 96
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && isOptStr(data, 'englishText', 10000)
+        && isOptStr(data, 'originalTeluguText', 10000)
+        && isOptStr(data, 'sourceLang', 16)
+        && isOptStr(data, 'category', 32)
+        && isOptStr(data, 'mood', 24)
+        && isOptStr(data, 'linkedNoteId', 128)
+        && isOptStr(data, 'linkedTaskId', 128);
+    }
+
+    function isValidNote(data) {
+      return hasRequiredFields(['ownerId', 'updatedAtMs'])
+        && hasOnlyAllowedFields([
+          'ownerId', 'title', 'body', 'transcript', 'originalTeluguText',
+          'transcriptLang', 'hasAudio', 'audioDurationMs', 'isTask',
+          'status', 'priority', 'dueAtMs', 'reminderAtMs', 'category',
+          'project', 'delegateTo', 'isPinned', 'isArchived', 'isDeleted',
+          'checklistJson', 'createdAtMs', 'updatedAtMs'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && isOptStr(data, 'title', 300)
+        && isOptStr(data, 'body', 20000)
+        && isOptStr(data, 'transcript', 20000)
+        && isOptStr(data, 'originalTeluguText', 20000)
+        && isOptStr(data, 'transcriptLang', 16)
+        && isOptBool(data, 'hasAudio')
+        && isOptNonNegNum(data, 'audioDurationMs')
+        && isOptBool(data, 'isTask')
+        && (!('status' in data) || (data.status in ['todo', 'in_progress', 'done']))
+        && (!('priority' in data) || (data.priority in ['low', 'medium', 'high']))
+        && isOptNonNegNum(data, 'dueAtMs')
+        && isOptNonNegNum(data, 'reminderAtMs')
+        && isOptStr(data, 'category', 32)
+        && isOptStr(data, 'project', 120)
+        && isOptStr(data, 'delegateTo', 120)
+        && isOptBool(data, 'isPinned')
+        && isOptBool(data, 'isArchived')
+        && isOptBool(data, 'isDeleted')
+        && isOptStr(data, 'checklistJson', 20000)
+        && isOptNonNegNum(data, 'createdAtMs');
+    }
+
+    function isValidVoiceClip(data) {
+      return hasRequiredFields(['ownerId', 'slot', 'mimeType', 'audioBase64', 'updatedAtMs'])
+        && hasOnlyAllowedFields([
+          'ownerId', 'slot', 'mimeType', 'durationSec', 'sizeBytes',
+          'audioBase64', 'updatedAtMs'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.slot is string && data.slot.size() <= 32 && data.slot.matches("^(phrase_default|hour_[0-2][0-9])$")
+        && data.mimeType is string && data.mimeType.size() <= 64 && data.mimeType.matches("^audio/.*")
+        && isOptNumRange(data, 'durationSec', 0, 60)
+        && isOptNumRange(data, 'sizeBytes', 0, 524288)
+        && data.audioBase64 is string && data.audioBase64.size() > 0 && data.audioBase64.size() <= 700000
+        && data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    match /configs/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidConfig(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidConfig(request.resource.data);
+    }
+
+    match /diaryBlocks/{blockId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidDiaryBlock(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidDiaryBlock(request.resource.data);
+    }
+
+    match /notes/{noteId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidNote(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAtMs'])
+        && isValidNote(request.resource.data);
+    }
+
+    match /voiceClips/{clipId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && clipId == request.auth.uid + '_' + request.resource.data.slot
+        && isValidVoiceClip(request.resource.data);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'slot'])
+        && isValidVoiceClip(request.resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,11 @@
+.git/
+.env*
+.firebase/
+node_modules/
+src/
+vite.config.js
+*.log
+*.map
+*.d.ts
+firestore.rules
+firebase-blueprint.json

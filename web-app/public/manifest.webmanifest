@@ -1,0 +1,18 @@
+{
+  "name": "HourFlow",
+  "short_name": "HourFlow",
+  "description": "Hourly spoken reminders, 15-minute daily diary, auto-saving notes & tasks, and English/Telugu voice studio.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B1226",
+  "theme_color": "#38BDF8",
+  "icons": [
+    {
+      "src": "/assets/icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
