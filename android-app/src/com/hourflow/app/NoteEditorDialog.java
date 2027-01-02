@@ -71,9 +71,19 @@ public class NoteEditorDialog {
     private SeekBar seekBar;
     private TextView playTimeView;
     private ImageView playIconView;
+    private EditText titleInputRef;
+    private EditText bodyInputRef;
+    private EditText projectInputRef;
+    private EditText ownerInputRef;
     private EditText transcriptInput;
     private EditText originalTeluguInput;
     private LinearLayout originalTeluguWrap;
+    private TextView statusPill;
+    private String initialSnapshotJson = "";
+    private boolean hasPersistedOnce = false;
+    private boolean suppressedOnExit = false;
+    private boolean dirty = false;
+    private final Runnable autoSaveRunnable = this::performAutoSaveNow;
     private String activeDictLang = BilingualVoiceHelper.LANG_AUTO;
     private float playSpeed = 1.0f;
     private boolean userSeeking = false;
@@ -153,13 +163,21 @@ public class NoteEditorDialog {
         outer.setBackground(bg);
         outer.setPadding(dp(18), dp(16), dp(18), dp(16));
 
-        // Header bar with crisp vector icons
+        hasPersistedOnce = isExisting;
+        try { initialSnapshotJson = draft.toJson().toString(); } catch (Throwable ignored) { initialSnapshotJson = ""; }
+
+        // Header bar with live Auto-Save status pill & crisp vector icons
         LinearLayout hdr = row();
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        TextView hTitle = text(isExisting ? "Edit Note / Task" : "New Note / Task", 18.5f, theme.textPrimary, true);
+        LinearLayout hTitleCol = col();
+        TextView hTitle = text(isExisting ? "Edit Note / Task" : "New Note / Task", 17.5f, theme.textPrimary, true);
         hTitle.setMaxLines(1);
         hTitle.setEllipsize(TextUtils.TruncateAt.END);
-        hdr.addView(hTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hTitleCol.addView(hTitle);
+        statusPill = text(isExisting ? "Saved ✓" : "Auto-save ready", 10.5f,
+                isExisting ? theme.success : theme.textMuted, true);
+        hTitleCol.addView(statusPill);
+        hdr.addView(hTitleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final ImageView pinBtn = GlassViews.icon(act,
                 draft.isPinned ? R.drawable.ic_pin_filled : R.drawable.ic_pin,
@@ -170,6 +188,7 @@ public class NoteEditorDialog {
             draft.isPinned = !draft.isPinned;
             pinBtn.setImageResource(draft.isPinned ? R.drawable.ic_pin_filled : R.drawable.ic_pin);
             pinBtn.setColorFilter(draft.isPinned ? theme.warning : theme.textMuted);
+            performAutoSaveNow();
         });
         GlassViews.attachPressScale(pinBtn);
         hdr.addView(pinBtn);
@@ -191,13 +210,17 @@ public class NoteEditorDialog {
         LinearLayout body = col();
 
         final EditText titleInput = inputField("Title (optional)", draft.title, 1);
+        titleInputRef = titleInput;
         titleInput.setTextSize(15.5f);
         titleInput.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleInput.setSingleLine(true);
+        attachAutoSaveWatcher(titleInput);
         body.addView(titleInput);
         spacer(body, 8);
 
         final EditText bodyInput = inputField("Write note, meeting points, or action items…", draft.body, 3);
+        bodyInputRef = bodyInput;
+        attachAutoSaveWatcher(bodyInput);
         body.addView(bodyInput);
         spacer(body, 12);
 
@@ -211,6 +234,7 @@ public class NoteEditorDialog {
         body.addView(sectionLabel("TRANSCRIPT (ENGLISH • AUTO-TRANSLATES TELUGU)"));
         spacer(body, 5);
         transcriptInput = inputField("Speak in English or Telugu — saved in clean English…", draft.transcript, 2);
+        attachAutoSaveWatcher(transcriptInput);
         body.addView(transcriptInput);
         spacer(body, 6);
 
@@ -220,6 +244,7 @@ public class NoteEditorDialog {
         originalTeluguInput = inputField("Original Telugu text is kept here…", draft.originalTeluguText, 2);
         originalTeluguInput.setTextSize(12f);
         originalTeluguInput.setTextColor(theme.textSecondary);
+        attachAutoSaveWatcher(originalTeluguInput);
         originalTeluguWrap.addView(originalTeluguInput);
         spacer(originalTeluguWrap, 6);
         originalTeluguWrap.setVisibility((draft.originalTeluguText != null && !draft.originalTeluguText.trim().isEmpty())
@@ -335,14 +360,19 @@ public class NoteEditorDialog {
             tPill.setBackground(draft.isTask ? GlassViews.accentPill(act, theme, 14)
                     : GlassViews.inputSurface(act, theme, 14));
             taskSection.setVisibility(draft.isTask ? View.VISIBLE : View.GONE);
+            performAutoSaveNow();
         });
         spacer(body, 10);
 
         LinearLayout metaRow = row();
         final EditText projectInput = inputField("Project / Meeting", draft.project, 1);
+        projectInputRef = projectInput;
         projectInput.setSingleLine(true);
+        attachAutoSaveWatcher(projectInput);
         final EditText ownerInput = inputField("Owner / Delegate", draft.delegateTo, 1);
+        ownerInputRef = ownerInput;
         ownerInput.setSingleLine(true);
+        attachAutoSaveWatcher(ownerInput);
         metaRow.addView(projectInput, weightLp(1f, 0, 4));
         metaRow.addView(ownerInput, weightLp(1f, 4, 0));
         body.addView(metaRow);
@@ -352,16 +382,17 @@ public class NoteEditorDialog {
             LinearLayout utilRow = row();
             LinearLayout shareB = iconBtn(R.drawable.ic_share, "Share", theme.accent, theme.textPrimary);
             shareB.setOnClickListener(v -> {
-                draft.title = titleInput.getText().toString().trim();
-                draft.body = bodyInput.getText().toString().trim();
-                draft.transcript = transcriptInput.getText().toString().trim();
-                draft.project = projectInput.getText().toString().trim();
-                draft.delegateTo = ownerInput.getText().toString().trim();
+                pullInputsIntoDraft();
                 showShareOptions();
             });
-            utilRow.addView(shareB, weightLp(1f, 0, 4));
+            utilRow.addView(shareB, weightLp(1f, 0, 3));
 
-            TextView archB = miniBtn(draft.isArchived ? "Unarchive" : "Archive", theme.textSecondary, () -> {
+            TextView revB = miniBtn("Revert", theme.warning, this::confirmRevert);
+            utilRow.addView(revB, weightLp(0.85f, 3, 3));
+
+            TextView archB = miniBtn(draft.isArchived ? "Restore" : "Archive", theme.textSecondary, () -> {
+                suppressedOnExit = true;
+                handler.removeCallbacks(autoSaveRunnable);
                 draft.isArchived = !draft.isArchived;
                 NoteStore.upsert(act, draft);
                 AlarmScheduler.scheduleTaskAlarm(act, draft);
@@ -369,16 +400,21 @@ public class NoteEditorDialog {
                 cb.onSaved(draft);
                 toast(draft.isArchived ? "Archived" : "Restored");
             });
-            utilRow.addView(archB, weightLp(1f, 4, 4));
+            utilRow.addView(archB, weightLp(0.85f, 3, 3));
 
             LinearLayout delB = iconBtn(R.drawable.ic_trash, "Trash", theme.danger, theme.textPrimary);
             delB.setOnClickListener(v -> {
+                suppressedOnExit = true;
+                handler.removeCallbacks(autoSaveRunnable);
                 NoteStore.softDelete(act, draft.id);
                 dismissClean();
                 cb.onDeleted(draft);
             });
-            utilRow.addView(delB, weightLp(1f, 4, 0));
+            utilRow.addView(delB, weightLp(0.95f, 3, 0));
             body.addView(utilRow);
+        } else {
+            TextView discB = miniBtn("Discard Draft", theme.danger, this::confirmDiscardDraft);
+            body.addView(discB);
         }
 
         formScroll.addView(body);
@@ -387,38 +423,31 @@ public class NoteEditorDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, initMaxH));
         spacer(outer, 12);
 
-        TextView saveBtn = text(isExisting ? "Save Changes" : "Save Note / Task", 14.5f, theme.onAccent, true);
-        saveBtn.setGravity(Gravity.CENTER);
-        saveBtn.setBackground(GlassViews.accentPill(act, theme, 22));
-        saveBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
-        saveBtn.setOnClickListener(v -> {
+        TextView doneBtn = text("Done", 14.5f, theme.onAccent, true);
+        doneBtn.setGravity(Gravity.CENTER);
+        doneBtn.setBackground(GlassViews.accentPill(act, theme, 22));
+        doneBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
+        doneBtn.setOnClickListener(v -> {
             if (recorder.isRecording()) finishRecording(false);
-            draft.title = titleInput.getText().toString().trim();
-            draft.body = bodyInput.getText().toString().trim();
-            draft.transcript = transcriptInput.getText().toString().trim();
-            if (originalTeluguInput != null) {
-                draft.originalTeluguText = originalTeluguInput.getText().toString().trim();
-            }
-            draft.project = projectInput.getText().toString().trim();
-            draft.delegateTo = ownerInput.getText().toString().trim();
-
-            if (draft.title.isEmpty() && draft.body.isEmpty() && draft.transcript.isEmpty()
-                    && !draft.hasAudio() && draft.checklist.isEmpty()) {
-                toast("Add text, a checklist item, or a voice clip first");
-                return;
-            }
-            NoteStore.upsert(act, draft);
-            AlarmScheduler.scheduleTaskAlarm(act, draft);
-            HourFlowWidgetProvider.updateAll(act);
+            flushAutoSave();
             dismissClean();
-            cb.onSaved(draft);
-            toast(draft.isTask ? "Task saved" : "Note saved");
         });
-        GlassViews.attachPressScale(saveBtn);
-        outer.addView(saveBtn);
+        GlassViews.attachPressScale(doneBtn);
+        outer.addView(doneBtn);
 
         dialog.setContentView(outer);
-        dialog.setOnDismissListener(d -> cleanupMedia());
+        dialog.setOnDismissListener(d -> {
+            if (!suppressedOnExit) {
+                if (recorder.isRecording()) finishRecording(false);
+                flushAutoSave();
+            }
+            cleanupMedia();
+            if (hasPersistedOnce && !suppressedOnExit) {
+                AlarmScheduler.scheduleTaskAlarm(act, draft);
+                HourFlowWidgetProvider.updateAll(act);
+                cb.onSaved(draft);
+            }
+        });
 
         // Dynamic keyboard height listener so dialog NEVER hides behind the keyboard
         outer.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
@@ -648,6 +677,7 @@ public class NoteEditorDialog {
             draft.audioDurationMs = clip.durationMs;
             draft.audioSizeBytes = clip.sizeBytes;
             if (hitLimit) toast("5 min limit reached — clip saved");
+            performAutoSaveNow();
         }
         rebuildAudioSection();
     }
@@ -888,13 +918,145 @@ public class NoteEditorDialog {
         }
     }
 
+    // ==================== AUTO-SAVE ENGINE (v5.1.0) ====================
+
+    private void attachAutoSaveWatcher(EditText et) {
+        if (et == null) return;
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (suppressedOnExit) return;
+                dirty = true;
+                updateStatus("Saving…", theme.warning);
+                handler.removeCallbacks(autoSaveRunnable);
+                handler.postDelayed(autoSaveRunnable, 700L);
+            }
+        });
+    }
+
+    private void pullInputsIntoDraft() {
+        if (titleInputRef != null) draft.title = titleInputRef.getText().toString().trim();
+        if (bodyInputRef != null) draft.body = bodyInputRef.getText().toString().trim();
+        if (transcriptInput != null) draft.transcript = transcriptInput.getText().toString().trim();
+        if (originalTeluguInput != null) draft.originalTeluguText = originalTeluguInput.getText().toString().trim();
+        if (projectInputRef != null) draft.project = projectInputRef.getText().toString().trim();
+        if (ownerInputRef != null) draft.delegateTo = ownerInputRef.getText().toString().trim();
+    }
+
+    private boolean isDraftEmpty() {
+        return (draft.title == null || draft.title.isEmpty())
+                && (draft.body == null || draft.body.isEmpty())
+                && (draft.transcript == null || draft.transcript.isEmpty())
+                && (draft.originalTeluguText == null || draft.originalTeluguText.isEmpty())
+                && !draft.hasAudio()
+                && (draft.checklist == null || draft.checklist.isEmpty());
+    }
+
+    private void performAutoSaveNow() {
+        if (suppressedOnExit) return;
+        handler.removeCallbacks(autoSaveRunnable);
+        pullInputsIntoDraft();
+        // Empty-item guard: never create junk empty cards for untouched new notes
+        if (!hasPersistedOnce && isDraftEmpty()) {
+            dirty = false;
+            updateStatus("Auto-save ready", theme.textMuted);
+            return;
+        }
+        NoteStore.upsert(act, draft);
+        hasPersistedOnce = true;
+        dirty = false;
+        updateStatus("Saved ✓", theme.success);
+    }
+
+    /** Called by MainActivity.onPause() or dialog close to synchronously flush any pending edits. */
+    public void flushAutoSave() {
+        if (suppressedOnExit) return;
+        handler.removeCallbacks(autoSaveRunnable);
+        if (recorder.isRecording()) finishRecording(false);
+        pullInputsIntoDraft();
+        if (!hasPersistedOnce && isDraftEmpty()) return;
+        if (dirty || !hasPersistedOnce) {
+            NoteStore.upsert(act, draft);
+            hasPersistedOnce = true;
+            dirty = false;
+        } else {
+            // Still ensure latest field edits are written on exit
+            NoteStore.upsert(act, draft);
+        }
+        updateStatus("Saved ✓", theme.success);
+    }
+
+    private void confirmRevert() {
+        if (initialSnapshotJson == null || initialSnapshotJson.isEmpty()) {
+            toast("Nothing to revert");
+            return;
+        }
+        new AlertDialog.Builder(act)
+                .setTitle("Revert Changes?")
+                .setMessage("Restore this note to how it looked when you opened it?")
+                .setPositiveButton("Revert", (d, w) -> {
+                    try {
+                        suppressedOnExit = true;
+                        handler.removeCallbacks(autoSaveRunnable);
+                        NoteItem orig = NoteItem.fromJson(new org.json.JSONObject(initialSnapshotJson));
+                        NoteStore.upsert(act, orig);
+                        AlarmScheduler.scheduleTaskAlarm(act, orig);
+                        dismissClean();
+                        cb.onSaved(orig);
+                        toast("Reverted to original");
+                    } catch (Throwable e) {
+                        suppressedOnExit = false;
+                        toast("Could not revert");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDiscardDraft() {
+        new AlertDialog.Builder(act)
+                .setTitle("Discard New Draft?")
+                .setMessage("This will delete this draft and any audio recorded in it.")
+                .setPositiveButton("Discard", (d, w) -> {
+                    suppressedOnExit = true;
+                    handler.removeCallbacks(autoSaveRunnable);
+                    if (recorder.isRecording()) { recorder.stopAndDiscard(); abandonFocus(); }
+                    if (draft.hasAudio()) NoteStore.deleteAudioIfExists(act, draft.audioPath);
+                    if (hasPersistedOnce) NoteStore.softDelete(act, draft.id);
+                    dismissClean();
+                    toast("Draft discarded");
+                })
+                .setNegativeButton("Keep", null)
+                .show();
+    }
+
+    private void updateStatus(final String label, final int color) {
+        if (statusPill == null) return;
+        statusPill.post(() -> {
+            if (statusPill != null) {
+                statusPill.setText(label);
+                statusPill.setTextColor(color);
+            }
+        });
+    }
+
     private void cleanupMedia() {
         handler.removeCallbacks(recTick);
         handler.removeCallbacks(playTick);
+        handler.removeCallbacks(autoSaveRunnable);
         stopDictation();
         if (recorder.isRecording()) {
-            recorder.stopAndDiscard();
+            // Save rather than discard if interrupted by call/dismiss
+            AudioHelper.SavedClip clip = recorder.stopAndSave();
             abandonFocus();
+            if (clip != null && !suppressedOnExit) {
+                draft.audioPath = clip.relativePath;
+                draft.audioDurationMs = clip.durationMs;
+                draft.audioSizeBytes = clip.sizeBytes;
+                NoteStore.upsert(act, draft);
+                hasPersistedOnce = true;
+            }
         }
         player.release();
     }

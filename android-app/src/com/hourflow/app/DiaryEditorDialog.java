@@ -58,6 +58,9 @@ public class DiaryEditorDialog {
     private EditText teInput;
     private LinearLayout teWrap;
     private TextView rangeBadge;
+    private TextView statusPill;
+    private LinearLayout overlapBanner;
+    private TextView overlapText;
     private LinearLayout durationRow;
     private LinearLayout catContainer;
     private LinearLayout moodRow;
@@ -65,11 +68,17 @@ public class DiaryEditorDialog {
     private String activeLang;
     private SpeechRecognizer sr;
 
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private String initialSnapshotJson = "";
+    private boolean hasPersistedOnce = false;
+    private boolean suppressedOnExit = false;
+    private boolean dirty = false;
+    private final Runnable autoSaveRunnable = this::performAutoSaveNow;
+
     private final AudioHelper.VoiceRecorder clipRecorder = new AudioHelper.VoiceRecorder();
     private boolean isCloudRecording = false;
     private TextView cloudRecLabel;
     private ImageView cloudRecIcon;
-    private File tempClipFile;
 
     public DiaryEditorDialog(Activity act, AppConfig cfg, ThemePalette theme,
                              DiaryBlock existingOrSeed, boolean isExisting, Callbacks cb) {
@@ -91,12 +100,21 @@ public class DiaryEditorDialog {
         outer.setBackground(GlassViews.glassCard(act, theme, 26, true));
         outer.setPadding(dp(16), dp(16), dp(16), dp(14));
 
+        hasPersistedOnce = isExisting;
+        try { initialSnapshotJson = draft.toJson().toString(); } catch (Throwable ignored) { initialSnapshotJson = ""; }
+
         // Header
         LinearLayout hdr = row();
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleCol = col();
+        LinearLayout tLine = row();
+        tLine.setGravity(Gravity.CENTER_VERTICAL);
         TextView hTitle = text(isExisting ? "Edit Diary Block" : "Log 15-Min Block", 17f, theme.textPrimary, true);
-        titleCol.addView(hTitle);
+        tLine.addView(hTitle);
+        statusPill = text(isExisting ? "  •  Saved ✓" : "  •  Auto-save", 10.5f,
+                isExisting ? theme.success : theme.textMuted, true);
+        tLine.addView(statusPill);
+        titleCol.addView(tLine);
         rangeBadge = text(DiaryBlock.formatReadableDate(draft.dateKey) + "  •  " + draft.formattedRange()
                 + " (" + draft.formattedDuration() + ")", 11.5f, theme.accent, true);
         titleCol.addView(rangeBadge);
@@ -123,12 +141,49 @@ public class DiaryEditorDialog {
         durationRow = row();
         rebuildDurationRow();
         body.addView(durationRow);
+
+        // Inline Overlap Warning Banner (never silently overwrites another block!)
+        overlapBanner = row();
+        overlapBanner.setGravity(Gravity.CENTER_VERTICAL);
+        overlapBanner.setBackground(GlassViews.tintedPill(act, theme.warning, 12, 42, 140));
+        overlapBanner.setPadding(dp(10), dp(7), dp(10), dp(7));
+        overlapText = text("", 11f, theme.warning, true);
+        overlapBanner.addView(overlapText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView repBtn = text("Replace", 11f, theme.danger, true);
+        repBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+        repBtn.setOnClickListener(v -> {
+            pullInputsIntoDraft();
+            DiaryStore.upsert(act, draft, true);
+            hasPersistedOnce = true;
+            dirty = false;
+            updateStatus("  •  Saved ✓", theme.success);
+            updateOverlapBanner();
+            toast("Replaced overlapping block");
+        });
+        overlapBanner.addView(repBtn);
+        TextView shrinkBtn = text("Shrink", 11f, theme.accent, true);
+        shrinkBtn.setPadding(dp(6), dp(4), dp(4), dp(4));
+        shrinkBtn.setOnClickListener(v -> {
+            draft.spanSlots = computeMaxNonOverlappingSpan();
+            rangeBadge.setText(DiaryBlock.formatReadableDate(draft.dateKey) + "  •  "
+                    + draft.formattedRange() + " (" + draft.formattedDuration() + ")");
+            rebuildDurationRow();
+            updateOverlapBanner();
+            performAutoSaveNow();
+        });
+        overlapBanner.addView(shrinkBtn);
+        LinearLayout.LayoutParams obLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        obLp.topMargin = dp(6);
+        body.addView(overlapBanner, obLp);
+        updateOverlapBanner();
         spacer(body, 12);
 
         // English Primary Note Input
         body.addView(sectionLabel("DIARY NOTE (ENGLISH)"));
         spacer(body, 5);
         enInput = inputField("What did you do or plan? Or tap Voice below…", draft.englishText, 3);
+        attachAutoSaveWatcher(enInput);
         body.addView(enInput);
         spacer(body, 7);
 
@@ -139,6 +194,7 @@ public class DiaryEditorDialog {
         teInput = inputField("Original Telugu text is kept here…", draft.originalTeluguText, 2);
         teInput.setTextSize(12.5f);
         teInput.setTextColor(theme.textSecondary);
+        attachAutoSaveWatcher(teInput);
         teWrap.addView(teInput);
         spacer(teWrap, 6);
         teWrap.setVisibility((draft.originalTeluguText != null && !draft.originalTeluguText.trim().isEmpty())
@@ -239,13 +295,25 @@ public class DiaryEditorDialog {
 
         if (isExisting) {
             spacer(body, 12);
-            LinearLayout delBtn = iconBtn(R.drawable.ic_trash, "Delete This Entry", theme.danger);
+            LinearLayout uRow = row();
+            LinearLayout revBtn = iconBtn(R.drawable.ic_clock, "Revert", theme.warning);
+            revBtn.setOnClickListener(v -> confirmRevert());
+            uRow.addView(revBtn, weightLp(1f, 0, 4));
+            LinearLayout delBtn = iconBtn(R.drawable.ic_trash, "Delete", theme.danger);
             delBtn.setOnClickListener(v -> {
+                suppressedOnExit = true;
+                handler.removeCallbacks(autoSaveRunnable);
                 DiaryStore.deleteBlock(act, draft.dateKey, draft.id);
                 dismissClean();
                 cb.onDeleted(draft);
             });
-            body.addView(delBtn);
+            uRow.addView(delBtn, weightLp(1f, 4, 0));
+            body.addView(uRow);
+        } else {
+            spacer(body, 10);
+            LinearLayout discBtn = iconBtn(R.drawable.ic_close, "Discard Draft", theme.danger);
+            discBtn.setOnClickListener(v -> confirmDiscardDraft());
+            body.addView(discBtn);
         }
 
         formScroll.addView(body);
@@ -254,13 +322,16 @@ public class DiaryEditorDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, maxH));
         spacer(outer, 12);
 
-        TextView saveBtn = text(isExisting ? "Save Block" : "Save Diary Entry", 14.5f, theme.onAccent, true);
-        saveBtn.setGravity(Gravity.CENTER);
-        saveBtn.setBackground(GlassViews.accentPill(act, theme, 22));
-        saveBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
-        saveBtn.setOnClickListener(v -> attemptSave());
-        GlassViews.attachPressScale(saveBtn);
-        outer.addView(saveBtn, new LinearLayout.LayoutParams(
+        TextView doneBtn = text("Done", 14.5f, theme.onAccent, true);
+        doneBtn.setGravity(Gravity.CENTER);
+        doneBtn.setBackground(GlassViews.accentPill(act, theme, 22));
+        doneBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
+        doneBtn.setOnClickListener(v -> {
+            flushAutoSave();
+            dismissClean();
+        });
+        GlassViews.attachPressScale(doneBtn);
+        outer.addView(doneBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         dialog.setContentView(outer);
@@ -283,7 +354,11 @@ public class DiaryEditorDialog {
                 });
             }
         }
-        dialog.setOnDismissListener(d -> cleanupMedia());
+        dialog.setOnDismissListener(d -> {
+            if (!suppressedOnExit) flushAutoSave();
+            cleanupMedia();
+            if (hasPersistedOnce && !suppressedOnExit) cb.onSaved(draft);
+        });
         dialog.show();
     }
 
@@ -305,6 +380,8 @@ public class DiaryEditorDialog {
                 rangeBadge.setText(DiaryBlock.formatReadableDate(draft.dateKey) + "  •  "
                         + draft.formattedRange() + " (" + draft.formattedDuration() + ")");
                 rebuildDurationRow();
+                updateOverlapBanner();
+                performAutoSaveNow();
             });
             durationRow.addView(tv, weightLp(1f, i == 0 ? 0 : 2, i == spans.length - 1 ? 0 : 2));
         }
@@ -328,6 +405,7 @@ public class DiaryEditorDialog {
                 tv.setOnClickListener(v -> {
                     draft.category = cat;
                     rebuildCategoryChips();
+                    performAutoSaveNow();
                 });
                 GlassViews.attachPressScale(tv);
                 r.addView(tv, weightLp(1f, j == 0 ? 0 : 3, j == 3 ? 0 : 3));
@@ -353,6 +431,7 @@ public class DiaryEditorDialog {
             tv.setOnClickListener(v -> {
                 draft.mood = m.equals(draft.mood) ? "" : m;
                 rebuildMoodRow();
+                performAutoSaveNow();
             });
             GlassViews.attachPressScale(tv);
             moodRow.addView(tv, weightLp(1f, i == 0 ? 0 : 2, i == moods.length - 1 ? 0 : 2));
@@ -509,6 +588,7 @@ public class DiaryEditorDialog {
         String sum = buildLinkSummary();
         linkBadge.setText(sum);
         linkBadge.setVisibility(View.VISIBLE);
+        performAutoSaveNow();
         toast("Created actionable task in Notes tab!");
     }
 
@@ -563,7 +643,149 @@ public class DiaryEditorDialog {
         tv.setTextColor(color == theme.danger ? theme.danger : theme.textPrimary);
     }
 
+    // ==================== AUTO-SAVE & OVERLAP SAFETY (v5.1.0) ====================
+
+    private void attachAutoSaveWatcher(EditText et) {
+        if (et == null) return;
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (suppressedOnExit) return;
+                dirty = true;
+                updateStatus("  •  Saving…", theme.warning);
+                handler.removeCallbacks(autoSaveRunnable);
+                handler.postDelayed(autoSaveRunnable, 700L);
+            }
+        });
+    }
+
+    private void pullInputsIntoDraft() {
+        if (enInput != null) {
+            String en = enInput.getText().toString().trim();
+            String te = teInput != null ? teInput.getText().toString().trim() : "";
+            draft.englishText = en.isEmpty() ? te : en;
+            draft.originalTeluguText = te;
+        }
+    }
+
+    private boolean isDraftEmpty() {
+        return empty(draft.englishText) && empty(draft.originalTeluguText) && empty(draft.linkedNoteId);
+    }
+
+    private int computeMaxNonOverlappingSpan() {
+        int maxAllowed = Math.max(1, draft.spanSlots);
+        List<DiaryBlock> overlaps = DiaryStore.findOverlaps(act, draft);
+        if (overlaps.isEmpty()) return maxAllowed;
+        int earliest = DiaryBlock.SLOTS_PER_DAY;
+        for (DiaryBlock o : overlaps) {
+            if (o.startSlot > draft.startSlot && o.startSlot < earliest) {
+                earliest = o.startSlot;
+            }
+        }
+        return Math.max(1, earliest - draft.startSlot);
+    }
+
+    private void updateOverlapBanner() {
+        if (overlapBanner == null || overlapText == null) return;
+        List<DiaryBlock> overlaps = DiaryStore.findOverlaps(act, draft);
+        if (overlaps.isEmpty()) {
+            overlapBanner.setVisibility(View.GONE);
+        } else {
+            overlapText.setText("Overlaps " + overlaps.get(0).formattedRange());
+            overlapBanner.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void performAutoSaveNow() {
+        if (suppressedOnExit) return;
+        handler.removeCallbacks(autoSaveRunnable);
+        pullInputsIntoDraft();
+        if (!hasPersistedOnce && isDraftEmpty()) {
+            dirty = false;
+            updateStatus("  •  Auto-save", theme.textMuted);
+            return;
+        }
+        // Safe non-overlapping auto-save: never silently deletes another diary entry
+        int requested = draft.spanSlots;
+        List<DiaryBlock> overlaps = DiaryStore.findOverlaps(act, draft);
+        if (!overlaps.isEmpty()) {
+            draft.spanSlots = computeMaxNonOverlappingSpan();
+            DiaryStore.upsert(act, draft, false);
+            draft.spanSlots = requested;
+            updateOverlapBanner();
+            updateStatus("  •  Saved (overlap!)", theme.warning);
+        } else {
+            DiaryStore.upsert(act, draft, false);
+            updateOverlapBanner();
+            updateStatus("  •  Saved ✓", theme.success);
+        }
+        hasPersistedOnce = true;
+        dirty = false;
+    }
+
+    /** Called by MainActivity.onPause() or dialog close to flush pending edits safely. */
+    public void flushAutoSave() {
+        if (suppressedOnExit) return;
+        handler.removeCallbacks(autoSaveRunnable);
+        pullInputsIntoDraft();
+        if (!hasPersistedOnce && isDraftEmpty()) return;
+        performAutoSaveNow();
+    }
+
+    private void confirmRevert() {
+        if (initialSnapshotJson == null || initialSnapshotJson.isEmpty()) {
+            toast("Nothing to revert");
+            return;
+        }
+        new AlertDialog.Builder(act)
+                .setTitle("Revert Changes?")
+                .setMessage("Restore this diary block to how it looked when you opened it?")
+                .setPositiveButton("Revert", (d, w) -> {
+                    try {
+                        suppressedOnExit = true;
+                        handler.removeCallbacks(autoSaveRunnable);
+                        DiaryBlock orig = DiaryBlock.fromJson(new org.json.JSONObject(initialSnapshotJson));
+                        DiaryStore.upsert(act, orig, false);
+                        dismissClean();
+                        cb.onSaved(orig);
+                        toast("Reverted to original");
+                    } catch (Throwable e) {
+                        suppressedOnExit = false;
+                        toast("Could not revert");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDiscardDraft() {
+        new AlertDialog.Builder(act)
+                .setTitle("Discard New Draft?")
+                .setMessage("Remove this draft entry from your diary?")
+                .setPositiveButton("Discard", (d, w) -> {
+                    suppressedOnExit = true;
+                    handler.removeCallbacks(autoSaveRunnable);
+                    if (hasPersistedOnce) DiaryStore.deleteBlock(act, draft.dateKey, draft.id);
+                    dismissClean();
+                    toast("Draft discarded");
+                })
+                .setNegativeButton("Keep", null)
+                .show();
+    }
+
+    private void updateStatus(final String label, final int color) {
+        if (statusPill == null) return;
+        statusPill.post(() -> {
+            if (statusPill != null) {
+                statusPill.setText(label);
+                statusPill.setTextColor(color);
+            }
+        });
+    }
+
     private void cleanupMedia() {
+        handler.removeCallbacks(autoSaveRunnable);
         if (sr != null) { BilingualVoiceHelper.stopDictation(sr); sr = null; }
         if (isCloudRecording) { clipRecorder.stopAndDiscard(); isCloudRecording = false; }
     }

@@ -26,6 +26,10 @@ import java.util.concurrent.Executors;
  */
 public class StorageMirror {
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static final android.os.Handler MAIN_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final long COALESCE_DELAY_MS = 4000L;
+    private static Runnable pendingNotesSync;
+    private static final java.util.Map<Integer, Runnable> pendingDiarySyncs = new java.util.HashMap<>();
 
     public interface SyncCallback {
         void onComplete(boolean ok, String message);
@@ -78,14 +82,21 @@ public class StorageMirror {
 
     public static void syncNotesOnlyAsync(final Context ctx) {
         final Context appCtx = ctx.getApplicationContext();
-        EXEC.execute(() -> {
-            AppConfig cfg = AppConfig.load(appCtx);
-            if (!cfg.hasCustomStorage()) return;
-            try {
-                writeNotesDocuments(appCtx, cfg);
-                cfg.storageLastSyncMs = System.currentTimeMillis();
-                cfg.save(appCtx);
-            } catch (Throwable ignored) {}
+        MAIN_HANDLER.post(() -> {
+            if (pendingNotesSync != null) MAIN_HANDLER.removeCallbacks(pendingNotesSync);
+            pendingNotesSync = () -> {
+                pendingNotesSync = null;
+                EXEC.execute(() -> {
+                    AppConfig cfg = AppConfig.load(appCtx);
+                    if (!cfg.hasCustomStorage()) return;
+                    try {
+                        writeNotesDocuments(appCtx, cfg);
+                        cfg.storageLastSyncMs = System.currentTimeMillis();
+                        cfg.save(appCtx);
+                    } catch (Throwable ignored) {}
+                });
+            };
+            MAIN_HANDLER.postDelayed(pendingNotesSync, COALESCE_DELAY_MS);
         });
     }
 
@@ -134,14 +145,63 @@ public class StorageMirror {
 
     public static void syncDiaryYearAsync(final Context ctx, final int year) {
         final Context appCtx = ctx.getApplicationContext();
+        MAIN_HANDLER.post(() -> {
+            Runnable prev = pendingDiarySyncs.get(year);
+            if (prev != null) MAIN_HANDLER.removeCallbacks(prev);
+            Runnable next = () -> {
+                pendingDiarySyncs.remove(year);
+                EXEC.execute(() -> {
+                    AppConfig cfg = AppConfig.load(appCtx);
+                    if (!cfg.hasCustomStorage()) return;
+                    try {
+                        writeDiaryDocuments(appCtx, cfg, year);
+                        cfg.storageLastSyncMs = System.currentTimeMillis();
+                        cfg.save(appCtx);
+                    } catch (Throwable ignored) {}
+                });
+            };
+            pendingDiarySyncs.put(year, next);
+            MAIN_HANDLER.postDelayed(next, COALESCE_DELAY_MS);
+        });
+    }
+
+    public static void writeExportToCustomFolderAsync(final Context ctx, final String fileName,
+                                                      final String content, final String mimeType,
+                                                      final SyncCallback cb) {
+        final Context appCtx = ctx.getApplicationContext();
         EXEC.execute(() -> {
             AppConfig cfg = AppConfig.load(appCtx);
-            if (!cfg.hasCustomStorage()) return;
+            if (!cfg.hasCustomStorage()) {
+                if (cb != null) MAIN_HANDLER.post(() -> cb.onComplete(false, "Choose a custom folder in Settings first"));
+                return;
+            }
             try {
-                writeDiaryDocuments(appCtx, cfg, year);
-                cfg.storageLastSyncMs = System.currentTimeMillis();
-                cfg.save(appCtx);
-            } catch (Throwable ignored) {}
+                byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
+                if (cfg.storageTreeUri != null && !cfg.storageTreeUri.isEmpty()) {
+                    ContentResolver cr = appCtx.getContentResolver();
+                    Uri treeUri = Uri.parse(cfg.storageTreeUri);
+                    String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+                    Uri rootDoc = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId);
+                    Uri expDir = getOrCreateFile(cr, treeUri, rootId, rootDoc, "Exports", DocumentsContract.Document.MIME_TYPE_DIR);
+                    String expDirId = DocumentsContract.getDocumentId(expDir);
+                    Uri outDoc = getOrCreateFile(cr, treeUri, expDirId, expDir, fileName, mimeType);
+                    writeBytes(cr, outDoc, bytes);
+                } else if (cfg.storageCustomPath != null && !cfg.storageCustomPath.isEmpty()) {
+                    File expDir = new File(cfg.storageCustomPath, "Exports");
+                    if (!expDir.exists() && !expDir.mkdirs()) {
+                        throw new IllegalStateException("Exports folder is not writable");
+                    }
+                    try (FileOutputStream fos = new FileOutputStream(new File(expDir, fileName))) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                }
+                String msg = "Saved to " + cfg.storageSummaryLabel() + "/Exports/" + fileName;
+                if (cb != null) MAIN_HANDLER.post(() -> cb.onComplete(true, msg));
+            } catch (Throwable e) {
+                String err = "Save failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                if (cb != null) MAIN_HANDLER.post(() -> cb.onComplete(false, err));
+            }
         });
     }
 

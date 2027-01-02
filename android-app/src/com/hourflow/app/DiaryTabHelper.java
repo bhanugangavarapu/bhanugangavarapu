@@ -40,6 +40,7 @@ public class DiaryTabHelper {
         boolean hasMicPermission();
         void onRequestMicPermission(Runnable onGranted);
         ScrollView getScrollView();
+        default void onDiaryEditorOpened(DiaryEditorDialog ed) {}
     }
 
     public static class State {
@@ -125,7 +126,7 @@ public class DiaryTabHelper {
         ImageView expBtn = GlassViews.icon(act, R.drawable.ic_share, theme.accent, 19);
         expBtn.setBackground(GlassViews.inputSurface(act, theme, 16));
         expBtn.setPadding(dp(act, 10), dp(act, 10), dp(act, 10), dp(act, 10));
-        expBtn.setOnClickListener(v -> showExportDialog(act, state));
+        expBtn.setOnClickListener(v -> new DiaryExportDialog(act, cfg, theme, state).show());
         GlassViews.attachPressScale(expBtn);
         header.addView(expBtn, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40)));
         container.addView(header);
@@ -566,12 +567,14 @@ public class DiaryTabHelper {
             block.startSlot = Math.max(0, Math.min(95, slot));
             block.spanSlots = 1;
         }
-        new DiaryEditorDialog(act, cfg, theme, block, isExisting, new DiaryEditorDialog.Callbacks() {
-            @Override public void onSaved(DiaryBlock b) { host.onRefreshDiary(); }
-            @Override public void onDeleted(DiaryBlock b) { host.onRefreshDiary(); }
+        DiaryEditorDialog ed = new DiaryEditorDialog(act, cfg, theme, block, isExisting, new DiaryEditorDialog.Callbacks() {
+            @Override public void onSaved(DiaryBlock b) { host.onDiaryEditorOpened(null); host.onRefreshDiary(); }
+            @Override public void onDeleted(DiaryBlock b) { host.onDiaryEditorOpened(null); host.onRefreshDiary(); }
             @Override public boolean hasMicPermission() { return host.hasMicPermission(); }
             @Override public void onRequestMicPermission(Runnable onGranted) { host.onRequestMicPermission(onGranted); }
-        }).show();
+        });
+        host.onDiaryEditorOpened(ed);
+        ed.show();
     }
 
     private static void showDatePicker(final Activity act, final State state, final Host host) {

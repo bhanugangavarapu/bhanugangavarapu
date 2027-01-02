@@ -78,6 +78,8 @@ public class MainActivity extends Activity {
 
     private int activeTab = 0; // 0 = Home, 1 = Diary, 2 = Notes, 3 = Settings
     private final DiaryTabHelper.State diaryState = new DiaryTabHelper.State();
+    private NoteEditorDialog activeNoteEditor;
+    private DiaryEditorDialog activeDiaryEditor;
     private android.speech.SpeechRecognizer msgSpeechRecognizer;
     private int insetTop = 0;
     private int insetBottom = 0;
@@ -211,6 +213,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         handler.removeCallbacks(ticker);
+        try { if (activeNoteEditor != null) activeNoteEditor.flushAutoSave(); } catch (Throwable ignored) {}
+        try { if (activeDiaryEditor != null) activeDiaryEditor.flushAutoSave(); } catch (Throwable ignored) {}
         DiaryLockHelper.markAppPaused();
         if (msgSpeechRecognizer != null) {
             BilingualVoiceHelper.stopDictation(msgSpeechRecognizer);
@@ -473,6 +477,7 @@ public class MainActivity extends Activity {
                             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
                         }
                         @Override public ScrollView getScrollView() { return scrollView; }
+                        @Override public void onDiaryEditorOpened(DiaryEditorDialog ed) { activeDiaryEditor = ed; }
                     });
         } else if (activeTab == 2) {
             buildNotesTab(animate);
@@ -929,12 +934,14 @@ public class MainActivity extends Activity {
     }
 
     private void openNoteEditor(NoteItem existing, boolean autoRecord) {
-        new NoteEditorDialog(this, theme, existing, autoRecord, new NoteEditorDialog.Callbacks() {
+        NoteEditorDialog ed = new NoteEditorDialog(this, theme, existing, autoRecord, new NoteEditorDialog.Callbacks() {
             @Override public void onSaved(NoteItem item) {
+                activeNoteEditor = null;
                 if (activeTab == 2) refreshNotesList();
                 else renderActiveTab(false);
             }
             @Override public void onDeleted(NoteItem item) {
+                activeNoteEditor = null;
                 lastTrashed = item;
                 HourFlowWidgetProvider.updateAll(MainActivity.this);
                 renderActiveTab(false);
@@ -947,7 +954,9 @@ public class MainActivity extends Activity {
             @Override public boolean hasMicPermission() {
                 return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
             }
-        }).show();
+        });
+        activeNoteEditor = ed;
+        ed.show();
     }
 
     // ==================== TAB 2: SETTINGS ====================
@@ -1618,7 +1627,7 @@ public class MainActivity extends Activity {
         if (animate) GlassViews.animateEntrance(sysCard, animIdx);
         spacer(contentContainer, 14);
 
-        TextView foot = text("HourFlow v5.0.1 • Lock-Screen Audio Fix, Daily Diary & Bilingual Voice", 11.5f, theme.textMuted, false);
+        TextView foot = text("HourFlow v5.1.0 • Auto-Save, Flexible Diary Export & Lock-Screen Fix", 11.5f, theme.textMuted, false);
         foot.setGravity(Gravity.CENTER);
         contentContainer.addView(foot);
     }
