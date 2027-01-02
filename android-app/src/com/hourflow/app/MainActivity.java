@@ -15,6 +15,7 @@ import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -63,6 +64,8 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO_PERM = 502;
     private static final int REQ_PICK_FOLDER = 503;
     private static final int REQ_IMPORT_VOICE_CLIP = 504;
+    private static final int REQ_PICK_CUSTOM_CHIME_FILE = 505;
+    private static final int REQ_PICK_CUSTOM_CHIME_TONE = 506;
 
     private AppConfig cfg;
     private ThemePalette theme;
@@ -619,7 +622,7 @@ public class MainActivity extends Activity {
         GlassViews.attachPressScale(taskStat);
         statRow.addView(taskStat, weightLp(1f, 4, 4));
         statRow.addView(miniStatCard("VOICE", cfg.ttsEnabled ? "On" : "Off",
-                cfg.chimeEnabled ? AppConfig.chimeLabel(cfg.chimeSound) : "No chime", theme.accentSecondary), weightLp(1f, 4, 0));
+                cfg.chimeEnabled ? AppConfig.activeChimeLabel(cfg) : "No chime", theme.accentSecondary), weightLp(1f, 4, 0));
         contentContainer.addView(statRow);
         if (animate) GlassViews.animateEntrance(statRow, animIdx++);
         spacer(contentContainer, 12);
@@ -1344,6 +1347,74 @@ public class MainActivity extends Activity {
         alertCard.addView(ch1);
         spacer(alertCard, 6);
         alertCard.addView(ch2);
+        spacer(alertCard, 10);
+
+        // Custom Chime from Phone (Audio file or Android system tone)
+        boolean hasCustom = CustomChimeHelper.hasCustomChime(this, cfg);
+        boolean customSel = AppConfig.CHIME_CUSTOM.equals(cfg.chimeSound) && hasCustom;
+        LinearLayout customBox = col();
+        customBox.setBackground(customSel
+                ? GlassViews.tintedPill(this, theme.accent, 18, 44, 150)
+                : GlassViews.inputSurface(this, theme, 18));
+        customBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        LinearLayout cTop = row();
+        cTop.setGravity(Gravity.CENTER_VERTICAL);
+        cTop.addView(GlassViews.icon(this, R.drawable.ic_music, customSel ? theme.accent : theme.textSecondary, 18), marginRight(0, 8));
+        LinearLayout cText = col();
+        String cTitle = hasCustom
+                ? (cfg.customChimeName != null && !cfg.customChimeName.isEmpty() ? cfg.customChimeName : "Custom Chime")
+                : "Custom Chime from Phone";
+        String cSub = hasCustom
+                ? ((cfg.customChimeUri != null && !cfg.customChimeUri.isEmpty())
+                    ? (customSel ? "Active • Phone tone (max 12s)" : "Phone tone • Tap to use")
+                    : (customSel ? "Active • Saved offline (max 12s)" : "Saved audio file • Tap to use"))
+                : "Choose an MP3/WAV/M4A file or a built-in phone tone";
+        cText.addView(text(cTitle, 13f, theme.textPrimary, true));
+        cText.addView(text(cSub, 11f, theme.textSecondary, false));
+        cTop.addView(cText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (hasCustom) {
+            LinearLayout playC = glassIconBtn(R.drawable.ic_play, "Play", customSel ? theme.accent : theme.textPrimary);
+            playC.setPadding(dp(10), dp(6), dp(10), dp(6));
+            playC.setOnClickListener(v -> {
+                AppConfig prev = new AppConfig();
+                prev.chimeSound = AppConfig.CHIME_CUSTOM;
+                prev.customChimeUri = cfg.customChimeUri;
+                TtsHelper.previewChime(this, prev);
+            });
+            cTop.addView(playC, marginRight(4, 4));
+            LinearLayout delC = glassIconBtn(R.drawable.ic_trash, "", theme.danger);
+            delC.setPadding(dp(8), dp(6), dp(8), dp(6));
+            delC.setOnClickListener(v -> {
+                CustomChimeHelper.deleteSavedFile(this);
+                cfg.customChimeName = "";
+                cfg.customChimeUri = "";
+                if (AppConfig.CHIME_CUSTOM.equals(cfg.chimeSound)) cfg.chimeSound = "crystal";
+                cfg.save(this);
+                toast("Custom chime removed");
+                renderActiveTab(false);
+            });
+            cTop.addView(delC);
+            cTop.setOnClickListener(v -> {
+                cfg.chimeSound = AppConfig.CHIME_CUSTOM;
+                cfg.chimeEnabled = true;
+                cfg.save(this);
+                TtsHelper.previewChime(this, cfg);
+                renderActiveTab(false);
+            });
+        }
+        customBox.addView(cTop);
+        spacer(customBox, 8);
+        LinearLayout cBtns = row();
+        LinearLayout pickFileBtn = glassIconBtn(R.drawable.ic_folder, "Audio File", theme.accent);
+        pickFileBtn.setOnClickListener(v -> launchCustomChimeFilePicker());
+        LinearLayout pickToneBtn = glassIconBtn(R.drawable.ic_bell, "Phone Tone", theme.accentSecondary);
+        pickToneBtn.setOnClickListener(v -> launchCustomChimeTonePicker());
+        cBtns.addView(pickFileBtn, weightLp(1f, 0, 4));
+        cBtns.addView(pickToneBtn, weightLp(1f, 4, 0));
+        customBox.addView(cBtns);
+        alertCard.addView(customBox);
+
         spacer(alertCard, 8);
         alertCard.addView(toggleRow("Vibration", "Gentle double-pulse feedback", cfg.vibrateEnabled, val -> {
             cfg.vibrateEnabled = val; cfg.save(this); if (val) TtsHelper.vibrate(this); renderActiveTab(false);
@@ -1700,6 +1771,36 @@ public class MainActivity extends Activity {
         }).show();
     }
 
+    private void launchCustomChimeFilePicker() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("audio/*");
+            startActivityForResult(i, REQ_PICK_CUSTOM_CHIME_FILE);
+        } catch (Throwable e) {
+            toast("Audio picker unavailable on this device");
+        }
+    }
+
+    private void launchCustomChimeTonePicker() {
+        try {
+            Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,
+                    RingtoneManager.TYPE_NOTIFICATION | RingtoneManager.TYPE_ALARM);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose HourFlow Chime");
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+            if (cfg.customChimeUri != null && !cfg.customChimeUri.isEmpty()) {
+                try {
+                    i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(cfg.customChimeUri));
+                } catch (Throwable ignored) {}
+            }
+            startActivityForResult(i, REQ_PICK_CUSTOM_CHIME_TONE);
+        } catch (Throwable e) {
+            toast("System tone picker unavailable — use Audio File");
+        }
+    }
+
     private void launchFolderPicker() {
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -1787,6 +1888,40 @@ public class MainActivity extends Activity {
                 toast(ok ? "Audio clip imported!" : "Could not import clip (max 12 MB)");
                 if (ok && done != null) done.run();
                 if (activeTab == 3) renderActiveTab(false);
+            }
+        } else if (requestCode == REQ_PICK_CUSTOM_CHIME_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri audioUri = data.getData();
+            String mime = getContentResolver().getType(audioUri);
+            String title = CustomChimeHelper.importFromUri(this, audioUri, mime);
+            if (title != null) {
+                cfg.customChimeName = title;
+                cfg.customChimeUri = "";
+                cfg.chimeSound = AppConfig.CHIME_CUSTOM;
+                cfg.chimeEnabled = true;
+                cfg.save(this);
+                toast("Custom chime set: " + title);
+                TtsHelper.previewChime(this, cfg);
+                renderActiveTab(false);
+            } else {
+                toast("Could not import chime (max 10 MB audio file)");
+            }
+        } else if (requestCode == REQ_PICK_CUSTOM_CHIME_TONE && resultCode == RESULT_OK && data != null) {
+            @SuppressWarnings("deprecation")
+            Uri picked = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+            if (picked != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Throwable ignored) {}
+                String title = CustomChimeHelper.ringtoneTitle(this, picked);
+                CustomChimeHelper.deleteSavedFile(this);
+                cfg.customChimeName = title;
+                cfg.customChimeUri = picked.toString();
+                cfg.chimeSound = AppConfig.CHIME_CUSTOM;
+                cfg.chimeEnabled = true;
+                cfg.save(this);
+                toast("Phone tone set: " + title);
+                TtsHelper.previewChime(this, cfg);
+                renderActiveTab(false);
             }
         }
     }

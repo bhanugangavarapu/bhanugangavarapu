@@ -18,6 +18,8 @@ public class AppConfig {
     public static final String VOICE_MODE_PHRASE_TIME = "phrase_plus_time";
     public static final String VOICE_MODE_CLOCK_PACK = "clock_pack";
 
+    public static final String CHIME_CUSTOM = "custom";
+
     public static final String[] CHIME_IDS = new String[] {
             "crystal", "marimba", "bowl", "ping"
     };
@@ -45,6 +47,8 @@ public class AppConfig {
 
     public boolean chimeEnabled = true;
     public String chimeSound = "crystal";
+    public String customChimeName = "";
+    public String customChimeUri = "";
     public boolean ttsEnabled = true;
     public String voiceMode = VOICE_MODE_TTS;
     public String ttsTemplate = "It is {time}.";
@@ -91,6 +95,8 @@ public class AppConfig {
         c.nextAlarmMs = p.getLong("nextAlarmMs", 0L);
         c.chimeEnabled = p.getBoolean("chimeEnabled", true);
         c.chimeSound = p.getString("chimeSound", "crystal");
+        c.customChimeName = p.getString("customChimeName", "");
+        c.customChimeUri = p.getString("customChimeUri", "");
         c.ttsEnabled = p.getBoolean("ttsEnabled", true);
         c.voiceMode = p.getString("voiceMode", VOICE_MODE_TTS);
         String savedTpl = p.getString("ttsTemplate", "It is {time}.");
@@ -159,6 +165,8 @@ public class AppConfig {
                 .putLong("nextAlarmMs", nextAlarmMs)
                 .putBoolean("chimeEnabled", chimeEnabled)
                 .putString("chimeSound", chimeSound)
+                .putString("customChimeName", customChimeName == null ? "" : customChimeName)
+                .putString("customChimeUri", customChimeUri == null ? "" : customChimeUri)
                 .putBoolean("ttsEnabled", ttsEnabled)
                 .putString("voiceMode", voiceMode == null ? VOICE_MODE_TTS : voiceMode)
                 .putString("ttsTemplate", ttsTemplate)
@@ -234,10 +242,23 @@ public class AppConfig {
     }
 
     public static String chimeLabel(String id) {
+        if (CHIME_CUSTOM.equals(id)) return "Custom Chime";
         for (int i = 0; i < CHIME_IDS.length; i++) {
             if (CHIME_IDS[i].equals(id)) return CHIME_LABELS[i];
         }
         return CHIME_LABELS[0];
+    }
+
+    public static String activeChimeLabel(AppConfig cfg) {
+        if (cfg == null) return CHIME_LABELS[0];
+        if (CHIME_CUSTOM.equals(cfg.chimeSound)) {
+            if (cfg.customChimeName != null && !cfg.customChimeName.trim().isEmpty()) {
+                String n = cfg.customChimeName.trim();
+                return n.length() > 18 ? n.substring(0, 17) + "…" : n;
+            }
+            return "Custom Chime";
+        }
+        return chimeLabel(cfg.chimeSound);
     }
 
     public static String policyLabel(String policy) {

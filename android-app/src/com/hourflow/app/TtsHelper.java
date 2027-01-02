@@ -91,7 +91,7 @@ public class TtsHelper {
         final Runnable afterChime = () -> playVoiceForMode(appCtx, cfg, speechText, timestampMs, useAlarmStream, forcePlay, onAllDone);
 
         if (cfg.chimeEnabled) {
-            playChimeWithDone(appCtx, cfg.chimeSound, useAlarmStream, afterChime);
+            playChimeWithDone(appCtx, cfg, useAlarmStream, afterChime);
         } else {
             afterChime.run();
         }
@@ -143,49 +143,110 @@ public class TtsHelper {
     }
 
     public static void previewChime(Context ctx, String soundId) {
-        playChimeWithDone(ctx.getApplicationContext(), soundId, false, null);
+        AppConfig tmp = new AppConfig();
+        tmp.chimeSound = soundId;
+        playChimeWithDone(ctx.getApplicationContext(), tmp, false, null);
+    }
+
+    public static void previewChime(Context ctx, AppConfig cfg) {
+        playChimeWithDone(ctx.getApplicationContext(), cfg, false, null);
     }
 
     public static void previewClipFile(Context ctx, File file) {
         playClipFile(ctx.getApplicationContext(), file, false, null);
     }
 
-    private static void playChimeWithDone(Context ctx, String soundId, boolean useAlarmStream, final Runnable onDone) {
+    private static void playChimeWithDone(Context ctx, AppConfig cfg, boolean useAlarmStream, final Runnable onDone) {
+        String soundId = cfg != null ? cfg.chimeSound : "crystal";
+        boolean isCustom = AppConfig.CHIME_CUSTOM.equals(soundId);
+        Uri targetUri = null;
+        if (isCustom) {
+            targetUri = CustomChimeHelper.resolveCustomUri(ctx, cfg);
+        }
+        if (targetUri == null) {
+            isCustom = false;
+            targetUri = Uri.parse("android.resource://" + ctx.getPackageName() + "/" + soundResId(soundId));
+        }
+        playChimeUri(ctx, targetUri, isCustom, useAlarmStream, onDone);
+    }
+
+    private static void playChimeUri(final Context ctx, Uri uri, final boolean allowFallbackToDefault,
+                                     final boolean useAlarmStream, final Runnable onDone) {
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         final PowerManager.WakeLock wl = pm != null
                 ? pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hourflow:chime")
                 : null;
         if (wl != null) {
-            try { wl.acquire(15_000L); } catch (Throwable ignored) {}
+            try { wl.acquire(16_000L); } catch (Throwable ignored) {}
         }
+
+        final boolean[] finished = new boolean[] {false};
+        final Runnable[] timeoutRef = new Runnable[1];
+        final MediaPlayer[] mpRef = new MediaPlayer[1];
+
+        final Runnable finishOnce = () -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            if (timeoutRef[0] != null) MAIN.removeCallbacks(timeoutRef[0]);
+            if (mpRef[0] != null) {
+                releasePlayer(mpRef[0]);
+                mpRef[0] = null;
+            }
+            releaseWake(wl);
+            if (onDone != null) MAIN.postDelayed(onDone, 140L);
+        };
+
         try {
             stopActivePlayer();
-            int resId = soundResId(soundId);
-            Uri uri = Uri.parse("android.resource://" + ctx.getPackageName() + "/" + resId);
             MediaPlayer mp = new MediaPlayer();
+            mpRef[0] = mp;
             AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(useAlarmStream ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build();
             mp.setAudioAttributes(attrs);
             mp.setDataSource(ctx, uri);
-            mp.setOnPreparedListener(MediaPlayer::start);
-            mp.setOnCompletionListener(player -> {
-                releasePlayer(player);
-                releaseWake(wl);
-                if (onDone != null) MAIN.postDelayed(onDone, 140L);
+            mp.setOnPreparedListener(player -> {
+                if (finished[0]) { releasePlayer(player); return; }
+                player.start();
             });
+            mp.setOnCompletionListener(player -> finishOnce.run());
             mp.setOnErrorListener((player, what, extra) -> {
-                releasePlayer(player);
-                releaseWake(wl);
-                if (onDone != null) MAIN.post(onDone);
+                if (finished[0]) return true;
+                if (allowFallbackToDefault) {
+                    finished[0] = true;
+                    if (timeoutRef[0] != null) MAIN.removeCallbacks(timeoutRef[0]);
+                    releasePlayer(player);
+                    mpRef[0] = null;
+                    releaseWake(wl);
+                    Uri fallback = Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.chime_crystal);
+                    playChimeUri(ctx, fallback, false, useAlarmStream, onDone);
+                    return true;
+                }
+                finishOnce.run();
                 return true;
             });
+            // Cap long custom ringtones/songs at 12s so spoken time always plays promptly
+            timeoutRef[0] = () -> {
+                if (!finished[0]) {
+                    try {
+                        if (mpRef[0] != null && mpRef[0].isPlaying()) mpRef[0].stop();
+                    } catch (Throwable ignored) {}
+                    finishOnce.run();
+                }
+            };
+            MAIN.postDelayed(timeoutRef[0], 12_000L);
             activePlayer = mp;
             mp.prepareAsync();
         } catch (Throwable ignored) {
+            if (mpRef[0] != null) { releasePlayer(mpRef[0]); mpRef[0] = null; }
             releaseWake(wl);
-            if (onDone != null) MAIN.post(onDone);
+            if (allowFallbackToDefault) {
+                Uri fallback = Uri.parse("android.resource://" + ctx.getPackageName() + "/" + R.raw.chime_crystal);
+                playChimeUri(ctx, fallback, false, useAlarmStream, onDone);
+            } else if (onDone != null) {
+                MAIN.post(onDone);
+            }
         }
     }
 
