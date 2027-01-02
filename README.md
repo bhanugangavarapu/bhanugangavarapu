@@ -1,10 +1,10 @@
-# HourFlow v5.0.0 — Yearly 15-Min Diary & Bilingual Voice
+# HourFlow v5.0.1 — Lock-Screen Audio Fix, Diary & Bilingual Voice
 
 A modern **2026/2027 Liquid Glass** spoken time reminder, **yearly 15-minute daily diary**, **English + Telugu → English voice conversion**, personal human voice studio, voice note (`.m4a`), and actionable task app for Android.
 
 ## Direct Download
-- **Latest APK (`v5.0.0`, 1.3 MB):** [HourFlow-v5.0.0.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v5.0.0.apk)
-- **Release page:** [HourFlow v5.0.0 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v5.0.0)
+- **Latest APK (`v5.0.1`, 1.3 MB):** [HourFlow-v5.0.1.apk](https://raw.githubusercontent.com/bhanugangavarapu/bhanugangavarapu/hourflow-v1/releases/HourFlow-v5.0.1.apk)
+- **Release page:** [HourFlow v5.0.1 Release](https://github.com/bhanugangavarapu/bhanugangavarapu/releases/tag/v5.0.1)
 
 ## Features
 - **Yearly 15-Minute Daily Diary (New in `v5.0.0` — 4th Tab)**

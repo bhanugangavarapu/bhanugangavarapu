@@ -1600,14 +1600,25 @@ public class MainActivity extends Activity {
         spacer(sysCard, 6);
         sysCard.addView(permRow("Exact Reminders", AlarmScheduler.canScheduleExact(this), this::openExactAlarmSettings));
         spacer(sysCard, 6);
+        sysCard.addView(permRow("Battery (Unrestricted)", isIgnoringBatteryOptimizations(), this::openBatterySettings));
+        spacer(sysCard, 6);
         boolean micOk = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         sysCard.addView(permRow("Microphone (Voice Notes)", micOk, () ->
                 requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM)));
+        spacer(sysCard, 10);
+        LinearLayout lockTestBtn = glassIconBtn(R.drawable.ic_bell, "Test Lock-Screen Announcement (10s)", theme.accent);
+        lockTestBtn.setOnClickListener(v -> {
+            AlarmScheduler.scheduleQuickTestSeconds(this, 10);
+            toast("Alarm set for 10 sec — lock your phone now to test!");
+        });
+        sysCard.addView(lockTestBtn);
+        spacer(sysCard, 4);
+        sysCard.addView(text("Tip: Set Silent Mode Policy to 'Always Announce' to speak even on Silent/Vibrate.", 10.5f, theme.textMuted, false));
         contentContainer.addView(sysCard);
         if (animate) GlassViews.animateEntrance(sysCard, animIdx);
         spacer(contentContainer, 14);
 
-        TextView foot = text("HourFlow v5.0.0 • Liquid Glass, Daily Diary & Bilingual Voice", 11.5f, theme.textMuted, false);
+        TextView foot = text("HourFlow v5.0.1 • Lock-Screen Audio Fix, Daily Diary & Bilingual Voice", 11.5f, theme.textMuted, false);
         foot.setGravity(Gravity.CENTER);
         contentContainer.addView(foot);
     }
@@ -1888,6 +1899,29 @@ public class MainActivity extends Activity {
                 i.setData(Uri.parse("package:" + getPackageName()));
                 startActivity(i);
             } catch (Throwable e) { toast("Exact alarms enabled by system"); }
+        }
+    }
+
+    private boolean isIgnoringBatteryOptimizations() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private void openBatterySettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            startActivity(i);
+            toast("Find HourFlow and select Unrestricted / Don't optimize");
+        } catch (Throwable e) {
+            try {
+                Intent i2 = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                i2.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i2);
+            } catch (Throwable ignored) {}
         }
     }
 

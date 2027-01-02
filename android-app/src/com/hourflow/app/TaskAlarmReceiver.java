@@ -78,8 +78,10 @@ public class TaskAlarmReceiver extends BroadcastReceiver {
         } catch (Throwable ignored) {}
 
         AppConfig cfg = AppConfig.load(ctx);
-        if (cfg.chimeEnabled || cfg.vibrateEnabled) {
-            TtsHelper.playAlert(ctx, cfg, cfg.ttsEnabled ? ("Task reminder: " + item.displayTitle()) : "", false);
+        if (cfg.chimeEnabled || cfg.vibrateEnabled || cfg.ttsEnabled) {
+            String spoken = cfg.ttsEnabled ? ("Task reminder: " + item.displayTitle()) : "";
+            AnnouncementService.startSafely(ctx, spoken, System.currentTimeMillis(), false,
+                    item.reminderAlarmId, true, title);
         }
     }
 

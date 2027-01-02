@@ -32,7 +32,8 @@ public class ReminderReceiver extends BroadcastReceiver {
 
         String spoken = cfg.buildSpeechText(now, ctx);
         showReminderNotification(ctx, cfg, now, spoken, false);
-        TtsHelper.playAlert(ctx, cfg, spoken, now, false);
+        // Run chime + personal clip / TTS inside a foreground service so locked-screen Doze never kills audio
+        AnnouncementService.startSafely(ctx, spoken, now, false, NOTIF_ID, false, null);
         HourFlowWidgetProvider.updateAll(ctx);
     }
 
@@ -53,11 +54,26 @@ public class ReminderReceiver extends BroadcastReceiver {
         nm.createNotificationChannel(ch);
     }
 
-    public static void showReminderNotification(Context ctx, AppConfig cfg, long nowMs, String spokenText, boolean isTest) {
-        ensureChannel(ctx);
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
+    public static Notification buildMinimalForegroundNotification(Context ctx, String title, String body, String channelId) {
+        if (TaskAlarmReceiver.TASK_CHANNEL_ID.equals(channelId)) {
+            TaskAlarmReceiver.ensureChannel(ctx);
+        } else {
+            ensureChannel(ctx);
+        }
+        Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(ctx, channelId)
+                : new Notification.Builder(ctx).setPriority(Notification.PRIORITY_HIGH);
+        nb.setSmallIcon(R.drawable.ic_stat_hourflow)
+                .setColor(Color.parseColor("#38BDF8"))
+                .setContentTitle(title == null || title.isEmpty() ? "HourFlow Reminder" : title)
+                .setContentText(body == null ? "" : body)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true);
+        return nb.build();
+    }
 
+    public static Notification buildReminderNotification(Context ctx, AppConfig cfg, long nowMs, String spokenText, boolean isTest) {
+        ensureChannel(ctx);
         String timeLabel = new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(nowMs));
         String title = (isTest ? "Preview • " : "") + timeLabel + " Reminder";
         String body = (spokenText == null || spokenText.trim().isEmpty()) ? cfg.buildSpeechText(nowMs, ctx) : spokenText;
@@ -75,14 +91,6 @@ public class ReminderReceiver extends BroadcastReceiver {
         noteIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent notePi = PendingIntent.getActivity(
                 ctx, 2005, noteIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        Intent repeatIntent = new Intent(ctx, NotificationActionReceiver.class);
-        repeatIntent.setAction(NotificationActionReceiver.ACTION_REPEAT_VOICE);
-        repeatIntent.putExtra(NotificationActionReceiver.EXTRA_TEXT, body);
-        PendingIntent repeatPi = PendingIntent.getBroadcast(
-                ctx, 2002, repeatIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
@@ -115,16 +123,21 @@ public class ReminderReceiver extends BroadcastReceiver {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
-                .setCategory(Notification.CATEGORY_REMINDER)
+                .setCategory(Notification.CATEGORY_ALARM)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
                 .setContentIntent(contentPi)
                 .addAction(new Notification.Action.Builder(actionIcon, "Log Hour", diaryPi).build())
                 .addAction(new Notification.Action.Builder(actionIcon, "+ Note", notePi).build())
                 .addAction(new Notification.Action.Builder(actionIcon, "Snooze " + cfg.snoozeMinutes + "m", snoozePi).build());
+        return nb.build();
+    }
 
+    public static void showReminderNotification(Context ctx, AppConfig cfg, long nowMs, String spokenText, boolean isTest) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
         try {
-            nm.notify(NOTIF_ID, nb.build());
+            nm.notify(NOTIF_ID, buildReminderNotification(ctx, cfg, nowMs, spokenText, isTest));
         } catch (Throwable ignored) {}
     }
 }

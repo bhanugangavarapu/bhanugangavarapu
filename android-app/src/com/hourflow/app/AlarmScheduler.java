@@ -116,7 +116,7 @@ public class AlarmScheduler {
         cfg.nextAlarmMs = triggerMs;
         cfg.save(ctx);
 
-        setExactSafe(am, triggerMs, pi);
+        setExactSafe(ctx, am, triggerMs, pi, true);
         HourFlowWidgetProvider.updateAll(ctx);
         return triggerMs;
     }
@@ -132,7 +132,21 @@ public class AlarmScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
         try { am.cancel(pi); } catch (Throwable ignored) {}
-        setExactSafe(am, triggerMs, pi);
+        setExactSafe(ctx, am, triggerMs, pi, true);
+    }
+
+    public static void scheduleQuickTestSeconds(Context ctx, int seconds) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        long triggerMs = System.currentTimeMillis() + Math.max(3, seconds) * 1000L;
+        Intent intent = new Intent(ctx, ReminderReceiver.class);
+        intent.setAction(ACTION_SNOOZE_FIRE);
+        PendingIntent pi = PendingIntent.getBroadcast(
+                ctx, REQ_SNOOZE, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        try { am.cancel(pi); } catch (Throwable ignored) {}
+        setExactSafe(ctx, am, triggerMs, pi, true);
     }
 
     private static PendingIntent mainPendingIntent(Context ctx) {
@@ -150,17 +164,32 @@ public class AlarmScheduler {
         return am != null && am.canScheduleExactAlarms();
     }
 
-    private static void setExactSafe(AlarmManager am, long triggerMs, PendingIntent pi) {
+    private static void setExactSafe(Context ctx, AlarmManager am, long triggerMs, PendingIntent pi, boolean useAlarmClock) {
         try {
-            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
-            } else {
+            boolean exactOk = (Build.VERSION.SDK_INT < 31) || am.canScheduleExactAlarms();
+            if (useAlarmClock && exactOk) {
+                // setAlarmClock is explicitly exempt from Doze Mode & grants FGS launch exemption on Android 12-16
+                Intent showIntent = new Intent(ctx, MainActivity.class);
+                showIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent showPi = PendingIntent.getActivity(
+                        ctx, 1099, showIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerMs, showPi), pi);
+                return;
+            }
+            if (exactOk) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
             }
         } catch (Throwable se) {
             try {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
             } catch (Throwable ignored) {
+                try {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi);
+                } catch (Throwable ignored2) {}
             }
         }
     }
@@ -175,7 +204,7 @@ public class AlarmScheduler {
         if (am == null) return;
         PendingIntent pi = taskPendingIntent(ctx, item.id, item.reminderAlarmId);
         try { am.cancel(pi); } catch (Throwable ignored) {}
-        setExactSafe(am, item.reminderAtMs, pi);
+        setExactSafe(ctx, am, item.reminderAtMs, pi, false);
     }
 
     public static void cancelTaskAlarm(Context ctx, int alarmId) {
@@ -213,6 +242,7 @@ public class AlarmScheduler {
         int curMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
         int startMin = cfg.startHour * 60 + cfg.startMinute;
         int endMin = cfg.endHour * 60 + cfg.endMinute;
-        return curMin >= startMin && curMin <= endMin;
+        // 15-minute grace window so slightly delayed end-of-window alarms are never silently dropped
+        return curMin >= startMin && curMin <= endMin + 15;
     }
 }
