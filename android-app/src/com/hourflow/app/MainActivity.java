@@ -1771,22 +1771,45 @@ public class MainActivity extends Activity {
         }).show();
     }
 
+    private void showChimeError(String title, String message) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
     private void launchCustomChimeFilePicker() {
+        // Use */* with ACTION_GET_CONTENT inside a chooser so OEM file managers never grey out
+        // MP3/M4A/WAV/OGG files with non-standard MIME types (e.g. application/octet-stream).
+        try {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(Intent.createChooser(i, "Select Chime Audio"), REQ_PICK_CUSTOM_CHIME_FILE);
+            return;
+        } catch (Throwable ignored) {}
+
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("audio/*");
+            i.setType("*/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, REQ_PICK_CUSTOM_CHIME_FILE);
         } catch (Throwable e) {
-            toast("Audio picker unavailable on this device");
+            showChimeError("File Picker Unavailable",
+                    "Could not open your phone's file browser.\n\nDetails: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())
+                            + "\n\nTry tapping 'Phone Tone' instead.");
         }
     }
 
     private void launchCustomChimeTonePicker() {
+        // Use TYPE_ALL (guaranteed supported across OEM SoundPickers; bitmasks like NOTIF|ALARM can fail)
         try {
             Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
-            i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE,
-                    RingtoneManager.TYPE_NOTIFICATION | RingtoneManager.TYPE_ALARM);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL);
             i.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose HourFlow Chime");
             i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
             i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
@@ -1796,8 +1819,20 @@ public class MainActivity extends Activity {
                 } catch (Throwable ignored) {}
             }
             startActivityForResult(i, REQ_PICK_CUSTOM_CHIME_TONE);
+            return;
+        } catch (Throwable ignored) {}
+
+        try {
+            Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose Notification Tone");
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+            startActivityForResult(i, REQ_PICK_CUSTOM_CHIME_TONE);
         } catch (Throwable e) {
-            toast("System tone picker unavailable — use Audio File");
+            showChimeError("Phone Tone Picker Unavailable",
+                    "Could not open your phone's tone picker.\n\nDetails: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName())
+                            + "\n\nUse 'Audio File' instead.");
         }
     }
 
@@ -1889,40 +1924,67 @@ public class MainActivity extends Activity {
                 if (ok && done != null) done.run();
                 if (activeTab == 3) renderActiveTab(false);
             }
-        } else if (requestCode == REQ_PICK_CUSTOM_CHIME_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            Uri audioUri = data.getData();
-            String mime = getContentResolver().getType(audioUri);
-            String title = CustomChimeHelper.importFromUri(this, audioUri, mime);
-            if (title != null) {
-                cfg.customChimeName = title;
-                cfg.customChimeUri = "";
-                cfg.chimeSound = AppConfig.CHIME_CUSTOM;
-                cfg.chimeEnabled = true;
-                cfg.save(this);
-                toast("Custom chime set: " + title);
-                TtsHelper.previewChime(this, cfg);
-                renderActiveTab(false);
-            } else {
-                toast("Could not import chime (max 10 MB audio file)");
+        } else if (requestCode == REQ_PICK_CUSTOM_CHIME_FILE && resultCode == RESULT_OK) {
+            Uri audioUri = null;
+            if (data != null) {
+                audioUri = data.getData();
+                if (audioUri == null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                    audioUri = data.getClipData().getItemAt(0).getUri();
+                }
             }
-        } else if (requestCode == REQ_PICK_CUSTOM_CHIME_TONE && resultCode == RESULT_OK && data != null) {
+            if (audioUri == null) {
+                showChimeError("No File Selected",
+                        "The file picker didn't return a file. Please try choosing the audio file from Files, My Files, or Downloads.");
+                return;
+            }
+            try {
+                getContentResolver().takePersistableUriPermission(audioUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {}
+            final Uri pickedUri = audioUri;
+            String tmpMime = null;
+            try { tmpMime = getContentResolver().getType(pickedUri); } catch (Throwable ignored) {}
+            final String mime = tmpMime;
+            toast("Importing chime…");
+            new Thread(() -> {
+                final CustomChimeHelper.ImportResult res = CustomChimeHelper.importFromUriDetailed(MainActivity.this, pickedUri, mime);
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (res.ok) {
+                        cfg.customChimeName = res.title;
+                        cfg.customChimeUri = "";
+                        cfg.chimeSound = AppConfig.CHIME_CUSTOM;
+                        cfg.chimeEnabled = true;
+                        cfg.save(MainActivity.this);
+                        toast("Custom chime set: " + res.title);
+                        TtsHelper.previewChime(MainActivity.this, cfg);
+                        renderActiveTab(false);
+                    } else {
+                        showChimeError("Could Not Use Audio File", res.error != null ? res.error : "Unknown error reading file.");
+                    }
+                });
+            }).start();
+        } else if (requestCode == REQ_PICK_CUSTOM_CHIME_TONE && resultCode == RESULT_OK) {
             @SuppressWarnings("deprecation")
-            Uri picked = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
-            if (picked != null) {
-                try {
-                    getContentResolver().takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (Throwable ignored) {}
-                String title = CustomChimeHelper.ringtoneTitle(this, picked);
-                CustomChimeHelper.deleteSavedFile(this);
-                cfg.customChimeName = title;
-                cfg.customChimeUri = picked.toString();
-                cfg.chimeSound = AppConfig.CHIME_CUSTOM;
-                cfg.chimeEnabled = true;
-                cfg.save(this);
-                toast("Phone tone set: " + title);
-                TtsHelper.previewChime(this, cfg);
-                renderActiveTab(false);
+            Uri picked = data != null ? data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) : null;
+            if (picked == null && data != null) picked = data.getData();
+            if (picked == null) {
+                showChimeError("No Tone Selected",
+                        "The phone tone picker didn't return a tone. Please pick a tone or tap 'Audio File'.");
+                return;
             }
+            try {
+                getContentResolver().takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {}
+            String title = CustomChimeHelper.ringtoneTitle(this, picked);
+            CustomChimeHelper.deleteSavedFile(this);
+            cfg.customChimeName = title;
+            cfg.customChimeUri = picked.toString();
+            cfg.chimeSound = AppConfig.CHIME_CUSTOM;
+            cfg.chimeEnabled = true;
+            cfg.save(this);
+            toast("Phone tone set: " + title);
+            TtsHelper.previewChime(this, cfg);
+            renderActiveTab(false);
         }
     }
 
